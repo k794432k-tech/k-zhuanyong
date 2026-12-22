@@ -1,0 +1,96 @@
+name: SSH tests
+
+on:
+  push:
+    paths:
+      - 'Packages/SSHCore/**'
+      - '.github/workflows/ssh-test.yml'
+  workflow_dispatch:
+
+jobs:
+  e2e:
+    runs-on: ubuntu-24.04
+    container: swift:6.1-noble
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install OpenSSH server
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq openssh-server openssh-client curl python3 >/dev/null
+          ssh -V
+
+      - name: Build SSHCore
+        shell: bash
+        run: |
+          cd Packages/SSHCore
+          set +e
+          swift build -c release 2>&1 | tee /tmp/build.log
+          rc=${PIPESTATUS[0]}
+          if [ $rc -ne 0 ]; then
+            msg=$(grep -E "error:" /tmp/build.log | sort -u | head -60 | sed ':a;N;$!ba;s/%/%25/g;s/\n/%0A/g')
+            echo "::error title=build::$msg"
+          fi
+          exit $rc
+
+      - name: Set up sshd, users and keys
+        shell: bash
+        run: |
+          set -e
+          useradd -m -s /bin/bash kzuser
+          useradd -m -s /bin/bash kztest
+          echo 'kztest:Pw-Kz-2024!' | chpasswd
+          passwd -u kzuser >/dev/null 2>&1 || usermod -p '*' kzuser
+          mkdir -p /run/sshd
+          cat > /etc/ssh/sshd_config.d/00-kz.conf <<'CONF'
+          PasswordAuthentication yes
+          KbdInteractiveAuthentication no
+          PubkeyAuthentication yes
+          AllowTcpForwarding yes
+          PermitRootLogin no
+          LogLevel VERBOSE
+          CONF
+          ssh-keygen -A
+          /usr/sbin/sshd -E /tmp/sshd.log
+          K=$GITHUB_WORKSPACE/keys
+          mkdir -p $K
+          ssh-keygen -q -t ed25519 -N "" -C kz-ed -f $K/ed25519
+          ssh-keygen -q -t ed25519 -N testpass -C kz-ed-enc -f $K/ed25519_enc
+          ssh-keygen -q -t rsa -b 3072 -N "" -C kz-rsa -f $K/rsa
+          ssh-keygen -q -t rsa -b 3072 -N testpass -C kz-rsa-enc -f $K/rsa_enc
+          ssh-keygen -q -t ecdsa -b 256 -N "" -C kz-ec -f $K/ecdsa
+          ssh-keygen -q -t ecdsa -b 384 -N "" -C kz-ec384 -f $K/ecdsa384
+          ssh-keygen -q -t rsa -b 2048 -m PEM -N "" -f $K/rsa_pem
+          ssh-keygen -q -t ed25519 -N "" -f $K/unauth
+          BIN=$(cd Packages/SSHCore && swift build -c release --show-bin-path)
+          $BIN/sshcore-e2e genkey $K
+          for f in ed25519 ed25519_enc rsa rsa_enc ecdsa ecdsa384 rsa_pem gen_ed25519 unauth; do
+            ssh-keygen -l -E sha256 -f $K/$f.pub | awk '{print $2}' > $K/$f.fp
+          done
+          mkdir -p /home/kzuser/.ssh
+          for f in ed25519 ed25519_enc rsa rsa_enc ecdsa ecdsa384 rsa_pem gen_ed25519; do cat $K/$f.pub >> /home/kzuser/.ssh/authorized_keys; done
+          chown -R kzuser:kzuser /home/kzuser/.ssh
+          chmod 700 /home/kzuser/.ssh
+          chmod 600 /home/kzuser/.ssh/authorized_keys
+          mkdir -p /tmp/www
+          echo KZ-MARKER-42 > /tmp/www/marker.txt
+          head -c 20000000 /dev/urandom > /tmp/www/big.bin
+          (cd /tmp/www && nohup python3 -m http.server 8000 --bind 127.0.0.1 >/tmp/http.log 2>&1 &)
+          sleep 1
+          curl -s http://127.0.0.1:8000/marker.txt
+          # 确认 OpenSSH 本身能用这些密钥登录（排除测试环境的问题）
+          ssh -o StrictHostKeyChecking=no -o IdentitiesOnly=yes -i $K/ed25519 kzuser@127.0.0.1 'echo openssh-client-ok'
+
+      - name: Run end-to-end tests
+        shell: bash
+        run: |
+          BIN=$(cd Packages/SSHCore && swift build -c release --show-bin-path)
+          E2E_USER=kzuser E2E_KEYDIR=$GITHUB_WORKSPACE/keys E2E_PW_USER=kztest E2E_PW='Pw-Kz-2024!' \
+          E2E_BIGFILE=/tmp/www/big.bin timeout 900 $BIN/sshcore-e2e run
+
+      - name: sshd log on failure
+        if: failure()
+        shell: bash
+        run: |
+          msg=$(tail -60 /tmp/sshd.log 2>/dev/null | sed ':a;N;$!ba;s/%/%25/g;s/\n/%0A/g')
+          echo "::warning title=sshd::$msg"
