@@ -5,7 +5,7 @@ let package = Package(
     name: "SSHCore",
     platforms: [
         .iOS(.v17),
-        .macOS(.v15),
+        .macOS(.v14),
     ],
     products: [
         .library(name: "SSHCore", targets: ["SSHCore"]),
