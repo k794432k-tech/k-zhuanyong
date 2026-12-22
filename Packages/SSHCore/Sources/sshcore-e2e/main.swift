@@ -118,63 +118,85 @@ func httpGet(port: Int, path: String, via: ProxyMode = .none, targetHost: String
                 try NIOAsyncChannel<ByteBuffer, ByteBuffer>(wrappingChannelSynchronously: channel)
             })
         }
-    return try await ch.executeThenClose { inbound, outbound in
-        var it = inbound.makeAsyncIterator()
-        var buf = ByteBuffer()
-        func need(_ n: Int) async throws {
-            while buf.readableBytes < n {
-                guard var c = try await it.next() else { throw NSError(domain: "eof", code: 1, userInfo: [NSLocalizedDescriptionKey: "代理握手时连接关闭"]) }
-                buf.writeBuffer(&c)
-            }
-        }
-        let tp = [UInt8(targetPort >> 8), UInt8(targetPort & 0xff)]
-        switch via {
-        case .none: break
-        case .socks5Domain, .socks5IP:
-            try await outbound.write(ByteBuffer(bytes: [5, 1, 0]))
-            try await need(2)
-            let r = buf.readBytes(length: 2)!
-            guard r == [5, 0] else { throw NSError(domain: "socks", code: 1, userInfo: [NSLocalizedDescriptionKey: "SOCKS5 方法协商失败 \(r)"]) }
-            if via == .socks5Domain {
-                let h = Array(targetHost.utf8)
-                try await outbound.write(ByteBuffer(bytes: [5, 1, 0, 3, UInt8(h.count)] + h + tp))
-            } else {
-                try await outbound.write(ByteBuffer(bytes: [5, 1, 0, 1, 127, 0, 0, 1] + tp))
-            }
-            try await need(10)
-            let rep = buf.readBytes(length: 10)!
-            guard rep[1] == 0 else { throw NSError(domain: "socks", code: 2, userInfo: [NSLocalizedDescriptionKey: "SOCKS5 连接失败，代码 \(rep[1])"]) }
-        case .socks4a:
-            let h = Array(targetHost.utf8)
-            try await outbound.write(ByteBuffer(bytes: [4, 1] + tp + [0, 0, 0, 1] + Array("u".utf8) + [0] + h + [0]))
-            try await need(8)
-            let rep = buf.readBytes(length: 8)!
-            guard rep[1] == 0x5a else { throw NSError(domain: "socks", code: 3, userInfo: [NSLocalizedDescriptionKey: "SOCKS4a 失败 \(rep[1])"]) }
-        case .httpConnect:
-            try await outbound.write(ByteBuffer(string: "CONNECT \(targetHost):\(targetPort) HTTP/1.1\r\nHost: \(targetHost):\(targetPort)\r\n\r\n"))
-            var head: [UInt8] = []
-            while !(head.count >= 4 && Array(head.suffix(4)) == Array("\r\n\r\n".utf8)) {
-                try await need(1)
-                head.append(buf.readBytes(length: 1)![0])
-            }
-            let line = String(decoding: head, as: UTF8.self)
-            guard line.hasPrefix("HTTP/1.1 200") else { throw NSError(domain: "http", code: 1, userInfo: [NSLocalizedDescriptionKey: "CONNECT 失败：\(line)"]) }
-        }
-        try await outbound.write(ByteBuffer(string: "GET \(path) HTTP/1.0\r\nHost: \(targetHost)\r\n\r\n"))
-        var all: [UInt8] = buf.readBytes(length: buf.readableBytes) ?? []
-        while var c = try await it.next() {
-            all.append(contentsOf: c.readBytes(length: c.readableBytes)!)
-        }
-        // 去掉 HTTP 头
-        var i = 0
-        while i + 3 < all.count {
-            if all[i] == 13 && all[i + 1] == 10 && all[i + 2] == 13 && all[i + 3] == 10 {
-                return Array(all[(i + 4)...])
-            }
-            i += 1
-        }
-        return all
+    return try await ch.executeThenClose { inbound, outbound -> [UInt8] in
+        try await httpExchange(inbound, outbound, path: path, via: via, targetHost: targetHost, targetPort: targetPort)
     }
+}
+
+final class ByteQueue {
+    var it: NIOAsyncChannelInboundStream<ByteBuffer>.AsyncIterator
+    var buf = ByteBuffer()
+    init(_ it: NIOAsyncChannelInboundStream<ByteBuffer>.AsyncIterator) { self.it = it }
+    func need(_ n: Int) async throws {
+        while buf.readableBytes < n {
+            guard var c = try await it.next() else {
+                throw NSError(domain: "eof", code: 1, userInfo: [NSLocalizedDescriptionKey: "代理握手时连接关闭"])
+            }
+            buf.writeBuffer(&c)
+        }
+    }
+    func read(_ n: Int) async throws -> [UInt8] {
+        try await need(n)
+        return buf.readBytes(length: n)!
+    }
+}
+
+func bytes(_ parts: [UInt8]...) -> ByteBuffer {
+    var all: [UInt8] = []
+    for p in parts { all.append(contentsOf: p) }
+    return ByteBuffer(bytes: all)
+}
+
+func httpExchange(_ inbound: NIOAsyncChannelInboundStream<ByteBuffer>, _ outbound: NIOAsyncChannelOutboundWriter<ByteBuffer>,
+                  path: String, via: ProxyMode, targetHost: String, targetPort: Int) async throws -> [UInt8] {
+    let q = ByteQueue(inbound.makeAsyncIterator())
+    let tp: [UInt8] = [UInt8(targetPort >> 8), UInt8(targetPort & 0xff)]
+    let h: [UInt8] = Array(targetHost.utf8)
+    switch via {
+    case .none:
+        break
+    case .socks5Domain, .socks5IP:
+        try await outbound.write(bytes([5, 1, 0]))
+        let r = try await q.read(2)
+        guard r == [5, 0] else { throw NSError(domain: "socks", code: 1, userInfo: [NSLocalizedDescriptionKey: "SOCKS5 方法协商失败 \(r)"]) }
+        if via == .socks5Domain {
+            try await outbound.write(bytes([5, 1, 0, 3, UInt8(h.count)], h, tp))
+        } else {
+            try await outbound.write(bytes([5, 1, 0, 1, 127, 0, 0, 1], tp))
+        }
+        let rep = try await q.read(10)
+        guard rep[1] == 0 else { throw NSError(domain: "socks", code: 2, userInfo: [NSLocalizedDescriptionKey: "SOCKS5 连接失败，代码 \(rep[1])"]) }
+    case .socks4a:
+        let user: [UInt8] = Array("u".utf8)
+        try await outbound.write(bytes([4, 1], tp, [0, 0, 0, 1], user, [0], h, [0]))
+        let rep = try await q.read(8)
+        guard rep[1] == 0x5a else { throw NSError(domain: "socks", code: 3, userInfo: [NSLocalizedDescriptionKey: "SOCKS4a 失败 \(rep[1])"]) }
+    case .httpConnect:
+        try await outbound.write(ByteBuffer(string: "CONNECT \(targetHost):\(targetPort) HTTP/1.1\r\nHost: \(targetHost):\(targetPort)\r\n\r\n"))
+        var head: [UInt8] = []
+        while true {
+            let b = try await q.read(1)
+            head.append(b[0])
+            let n = head.count
+            if n >= 4 && head[n - 4] == 13 && head[n - 3] == 10 && head[n - 2] == 13 && head[n - 1] == 10 { break }
+        }
+        let line = String(decoding: head, as: UTF8.self)
+        guard line.hasPrefix("HTTP/1.1 200") else { throw NSError(domain: "http", code: 1, userInfo: [NSLocalizedDescriptionKey: "CONNECT 失败：\(line)"]) }
+    }
+    try await outbound.write(ByteBuffer(string: "GET \(path) HTTP/1.0\r\nHost: \(targetHost)\r\n\r\n"))
+    var all: [UInt8] = q.buf.readBytes(length: q.buf.readableBytes) ?? []
+    while var c = try await q.it.next() {
+        all.append(contentsOf: c.readBytes(length: c.readableBytes)!)
+    }
+    // 去掉 HTTP 头
+    var i = 0
+    while i + 3 < all.count {
+        if all[i] == 13 && all[i + 1] == 10 && all[i + 2] == 13 && all[i + 3] == 10 {
+            return Array(all[(i + 4)...])
+        }
+        i += 1
+    }
+    return all
 }
 
 // MARK: - 测试
@@ -182,21 +204,45 @@ func httpGet(port: Int, path: String, via: ProxyMode = .none, targetHost: String
 func parserTests() {
     do {
         let p = try SSHPlan.make(command: "ssh -N -p 2222 -D 1080 -L 8080:intra:80 -L [::1]:9090:[fe80::1]:443 -R 0.0.0.0:7000:localhost:22 -R 1081 -i ~/.ssh/id_ed25519 -o ConnectTimeout=7 -o 'StrictHostKeyChecking accept-new' -J jump@j1:2200,j2 admin@example.com")
-        check("parse.target", p.target.host == "example.com" && p.target.user == "admin" && p.target.port == 2222, "\(p.target)")
+        let t1: Bool = p.target.host == "example.com"
+        let t2: Bool = p.target.user == "admin"
+        let t3: Bool = p.target.port == 2222
+        check("parse.target", t1 && t2 && t3, "\(p.target)")
         check("parse.mode", p.mode == .tunnelOnly, "\(p.mode)")
         check("parse.forwards.count", p.forwards.count == 5, "\(p.forwards.map(\.description))")
         let l2 = p.forwards.first { $0.kind == .local && $0.bindHost == "::1" }
-        check("parse.ipv6", l2?.targetHost == "fe80::1" && l2?.targetPort == 443 && l2?.bindPort == 9090, "\(String(describing: l2))")
+        let v1: Bool = l2?.targetHost == "fe80::1"
+        let v2: Bool = l2?.targetPort == 443
+        let v3: Bool = l2?.bindPort == 9090
+        check("parse.ipv6", v1 && v2 && v3, "\(String(describing: l2))")
         check("parse.remoteDynamic", p.forwards.contains { $0.kind == .remoteDynamic && $0.bindPort == 1081 }, "")
-        check("parse.remoteAll", p.forwards.contains { $0.kind == .remote && $0.bindHost == "0.0.0.0" && $0.bindPort == 7000 }, "")
-        check("parse.jumps", p.jumps.count == 2 && p.jumps[0].user == "jump" && p.jumps[0].port == 2200 && p.jumps[1].host == "j2", "\(p.jumps)")
-        check("parse.options", p.connectTimeout == 7 && p.strictHostKeyChecking == .acceptNew, "\(p.connectTimeout) \(p.strictHostKeyChecking)")
+        let remoteAll: Bool = p.forwards.contains { (f: SSHForward) -> Bool in
+            let a: Bool = f.kind == .remote
+            let b: Bool = f.bindHost == "0.0.0.0"
+            let c: Bool = f.bindPort == 7000
+            return a && b && c
+        }
+        check("parse.remoteAll", remoteAll, "")
+        var jumpsOK: Bool = p.jumps.count == 2
+        if jumpsOK {
+            let j1: Bool = p.jumps[0].user == "jump"
+            let j2: Bool = p.jumps[0].port == 2200
+            let j3: Bool = p.jumps[1].host == "j2"
+            jumpsOK = j1 && j2 && j3
+        }
+        check("parse.jumps", jumpsOK, "\(p.jumps)")
+        let o1: Bool = p.connectTimeout == 7
+        let o2: Bool = p.strictHostKeyChecking == .acceptNew
+        check("parse.options", o1 && o2, "\(p.connectTimeout) \(p.strictHostKeyChecking)")
         check("parse.identity", p.target.identityFiles == ["~/.ssh/id_ed25519"], "\(p.target.identityFiles)")
 
         let p2 = try SSHPlan.make(command: "ssh root@10.0.0.1 uptime -p")
         check("parse.command", p2.mode == .command("uptime -p"), "\(p2.mode)")
         let p3 = try SSHPlan.make(command: "ssh -NfCgL8080:127.0.0.1:80 -p2201 ssh://bob@h.example:2022")
-        check("parse.combined", p3.target.port == 2201 && p3.target.user == "bob" && p3.gatewayPorts && p3.forwards.first?.bindPort == 8080, "\(p3.target) \(p3.forwards)")
+        let c1: Bool = p3.target.port == 2201
+        let c2: Bool = p3.target.user == "bob"
+        let c3: Bool = p3.forwards.first?.bindPort == 8080
+        check("parse.combined", c1 && c2 && c3 && p3.gatewayPorts, "\(p3.target) \(p3.forwards)")
         let cfg = """
         Host web
           HostName 1.2.3.4
@@ -210,11 +256,18 @@ func parserTests() {
           User nobody
         """
         let p4 = try SSHPlan.make(command: "ssh -N web", config: cfg)
-        check("parse.config", p4.target.host == "1.2.3.4" && p4.target.user == "deploy" && p4.target.port == 2200 &&
-              p4.forwards.count == 2 && p4.serverAliveInterval == 30 && p4.target.identityFiles == ["~/.ssh/deploy"],
-              "\(p4.target) \(p4.forwards) \(p4.serverAliveInterval)")
+        let k1: Bool = p4.target.host == "1.2.3.4"
+        let k2: Bool = p4.target.user == "deploy"
+        let k3: Bool = p4.target.port == 2200
+        let k4: Bool = p4.forwards.count == 2
+        let k5: Bool = p4.serverAliveInterval == 30
+        let k6: Bool = p4.target.identityFiles == ["~/.ssh/deploy"]
+        check("parse.config", k1 && k2 && k3 && k4 && k5 && k6, "\(p4.target) \(p4.forwards) \(p4.serverAliveInterval)")
         let p5 = try SSHPlan.make(command: "ssh -l alice -p 23 web -t 'top -b -n1'", config: cfg)
-        check("parse.cmdFirstWins", p5.target.user == "alice" && p5.target.port == 23 && p5.requestTTY && p5.mode == .command("top -b -n1"), "\(p5.target) \(p5.mode)")
+        let w1: Bool = p5.target.user == "alice"
+        let w2: Bool = p5.target.port == 23
+        let w3: Bool = p5.mode == .command("top -b -n1")
+        check("parse.cmdFirstWins", w1 && w2 && w3 && p5.requestTTY, "\(p5.target) \(p5.mode)")
         do {
             _ = try SSHPlan.make(command: "ssh -L 8080 host")
             fail("parse.badForward", "应该报错")
@@ -366,12 +419,17 @@ func runAll() async {
             for try await x in g { r.append(x) }
             return r
         }
-        check("forward.L.concurrent", results.allSatisfy { $0 } && results.count == 20, "\(results)")
+        let allTrue: Bool = !results.contains(false)
+        check("forward.L.concurrent", allTrue && results.count == 20, "\(results)")
         if !bigFile.isEmpty, let data = FileManager.default.contents(atPath: bigFile) {
             let got = try await httpGet(port: port, path: "/" + (bigFile as NSString).lastPathComponent)
-            check("forward.L.big", got.count == data.count && sha256Hex(got) == sha256Hex(Array(data)), "收到 \(got.count) 字节，应为 \(data.count)")
+            let sameSize: Bool = got.count == data.count
+        let sameHash: Bool = sha256Hex(got) == sha256Hex(Array(data))
+        check("forward.L.big", sameSize && sameHash, "收到 \(got.count) 字节，应为 \(data.count)")
         }
-        check("forward.stats", c.totalChannels >= 21 && c.bytesDown > 0, "channels=\(c.totalChannels) down=\(c.bytesDown)")
+        let s1: Bool = c.totalChannels >= 21
+        let s2: Bool = c.bytesDown > 0
+        check("forward.stats", s1 && s2, "channels=\(c.totalChannels) down=\(c.bytesDown)")
     }
 
     // -D 动态转发（SOCKS5 / SOCKS4a / HTTP CONNECT）
@@ -403,7 +461,8 @@ func runAll() async {
         let log = Log()
         let (c, st) = try await connect("\(base) -i id_ed25519 -R 18080:127.0.0.1:\(httpPort) -R 18081 \(target)", hooks: hooks(keys: all, log: log))
         defer { Task { await c.close() } }
-        check("forward.R.open", st.count == 2 && st.allSatisfy { $0.error == nil }, "\(st.map { "\($0.spec) \($0.error ?? "ok")" })\n\(log.text)")
+        let allOK: Bool = st.allSatisfy { (x: SSHForwardStatus) -> Bool in x.error == nil }
+        check("forward.R.open", st.count == 2 && allOK, "\(st.map { "\($0.spec) \($0.error ?? "ok")" })\n\(log.text)")
         let (out1, _) = try await c.exec("curl -s -m 10 http://127.0.0.1:18080/marker.txt")
         check("forward.R", out1.contains(marker), "服务器上 curl 收到：\(out1)\n\(log.text)")
         let (out2, _) = try await c.exec("curl -s -m 10 --socks5-hostname 127.0.0.1:18081 http://localhost:\(httpPort)/marker.txt")
