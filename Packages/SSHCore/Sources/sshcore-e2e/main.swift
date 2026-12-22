@@ -166,9 +166,12 @@ func httpGet(port: Int, path: String, via: ProxyMode = .none, targetHost: String
             all.append(contentsOf: c.readBytes(length: c.readableBytes)!)
         }
         // 去掉 HTTP 头
-        let sep = Array("\r\n\r\n".utf8)
-        if let idx = (0..<max(0, all.count - 3)).first(where: { Array(all[$0..<$0 + 4]) == sep }) {
-            return Array(all[(idx + 4)...])
+        var i = 0
+        while i + 3 < all.count {
+            if all[i] == 13 && all[i + 1] == 10 && all[i + 2] == 13 && all[i + 3] == 10 {
+                return Array(all[(i + 4)...])
+            }
+            i += 1
         }
         return all
     }

@@ -749,7 +749,10 @@ public final class SSHConnection: @unchecked Sendable {
         return (box.text, code)
     }
 
-    func describe(_ e: Error) -> String {
+    func describe(_ e: Error) -> String { Self.describe(e) }
+
+    /// 把错误变成看得懂的中文
+    public static func describe(_ e: Error) -> String {
         if let l = e as? LocalizedError, let d = l.errorDescription { return d }
         let s = "\(e)"
         if s.contains("connectTimeout") || s.contains("ConnectTimeout") { return "连接超时" }
