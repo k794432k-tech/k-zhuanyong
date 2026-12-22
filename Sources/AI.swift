@@ -1,3 +1,4 @@
+import SSHCore
 import Foundation
 import Security
 import UIKit
@@ -318,6 +319,12 @@ final class AIAgent: ObservableObject {
         case "add_bookmark": return "加入收藏夹"
         case "delete_bookmark": return "删除收藏"
         case "wait": return "等待 \(a["seconds"] as? Double ?? 1) 秒"
+        case "ssh_list": return "查看 SSH 连接"
+        case "ssh_save": return "保存 SSH 连接 " + (a["name"] as? String ?? "")
+        case "ssh_connect": return "连接 SSH " + (a["name"] as? String ?? "")
+        case "ssh_disconnect": return "断开 SSH " + (a["name"] as? String ?? "")
+        case "ssh_exec": return "在服务器上执行 " + (a["command"] as? String ?? "")
+        case "ssh_browser_proxy": return "设置浏览器走 SSH 隧道"
         default: return name
         }
     }
@@ -396,6 +403,15 @@ extension AIAgent {
         tool("add_bookmark", "把网址加入收藏夹",
              ["url": str("网址，不填就是当前网页"), "title": str("标题，不填用网页标题"), "folder": str("文件夹名，不存在会自动新建，默认「收藏」")]),
         tool("delete_bookmark", "从收藏夹删除一个收藏", ["url": str("要删除的网址")], ["url"]),
+        tool("ssh_list", "列出 App 里保存的 SSH 连接（名称、ssh 命令、状态、端口转发、浏览器是否走隧道），以及已有的密钥名称"),
+        tool("ssh_save", "新建或修改一个 SSH 连接。command 是完整的 ssh 命令（如 ssh -N -D 1080 -L 8080:10.0.0.5:80 -J jump@1.2.3.4 root@5.6.7.8），支持 -L -R -D -J -p -i -o -N -t 等",
+             ["name": str("连接名称；已存在同名的就修改"), "command": str("完整 ssh 命令"), "auto_reconnect": bool("断开后自动重连")], ["name", "command"]),
+        tool("ssh_connect", "连接一个已保存的 SSH 连接并等待结果（可能会弹出确认主机指纹或输入密码的对话框）", ["name": str("连接名称")], ["name"]),
+        tool("ssh_disconnect", "断开 SSH 连接", ["name": str("连接名称；填 all 断开全部")], ["name"]),
+        tool("ssh_exec", "在已连接的 SSH 服务器上执行一条命令，返回退出码和输出（不是交互式终端）",
+             ["name": str("连接名称"), "command": str("shell 命令")], ["name", "command"]),
+        tool("ssh_browser_proxy", "设置 App 的浏览器是否走某个 SSH 连接（相当于 ssh -D 并把浏览器代理设成它）",
+             ["name": str("连接名称；留空或 none 表示不走隧道（直连）")]),
         tool("wait", "等待几秒（等网页加载或动画完成）", ["seconds": ["type": "number", "description": "秒数，最多 15"] as [String: Any]], ["seconds"]),
     ]
 }
@@ -719,6 +735,9 @@ extension AIAgent {
             web.bookmarks.delete(b.id)
             return "已删除收藏：\(b.title)"
 
+        case "ssh_list", "ssh_save", "ssh_connect", "ssh_disconnect", "ssh_exec", "ssh_browser_proxy":
+            return await executeSSH(name, a)
+
         case "wait":
             let s = min(max(a["seconds"] as? Double ?? 1, 0.1), 15)
             try? await Task.sleep(nanoseconds: UInt64(s * 1_000_000_000))
@@ -738,5 +757,80 @@ extension AIAgent {
             waited += 0.3
         }
         try? await Task.sleep(nanoseconds: 300_000_000)
+    }
+}
+
+
+// MARK: - SSH 工具
+
+extension AIAgent {
+    @MainActor
+    func executeSSH(_ name: String, _ a: [String: Any]) async -> String {
+        let mgr = SSHManager.shared
+        let n = (a["name"] as? String ?? "").trimmed
+        switch name {
+        case "ssh_list":
+            var lines: [String] = []
+            for p in mgr.profiles {
+                let s = mgr.session(p.id)
+                var l = "- \(p.displayName)：\(p.command)\n  状态：\(s.statusText)"
+                if mgr.browserProfileID == p.id { l += "（浏览器走这个隧道）" }
+                for f in s.forwards { l += "\n  转发：\(f.listenDescription)" + (f.error.map { " 失败：\($0)" } ?? "") }
+                lines.append(l)
+            }
+            if lines.isEmpty { lines.append("（还没有 SSH 连接）") }
+            let keys = SSHKeyRing.all().map { "\($0.name)（\($0.type)）" }
+            lines.append("密钥：" + (keys.isEmpty ? "无" : keys.joined(separator: "、")))
+            return lines.joined(separator: "\n")
+
+        case "ssh_save":
+            let cmd = (a["command"] as? String ?? "").trimmed
+            do { _ = try SSHPlan.make(command: cmd, config: mgr.configText) } catch {
+                return "命令有误：\(error.localizedDescription)"
+            }
+            if let i = mgr.profiles.firstIndex(where: { $0.name == n }) {
+                mgr.profiles[i].command = cmd
+                if let r = a["auto_reconnect"] as? Bool { mgr.profiles[i].autoReconnect = r }
+                return "已修改 SSH 连接「\(n)」"
+            }
+            mgr.profiles.append(SSHProfile(name: n, command: cmd, autoReconnect: a["auto_reconnect"] as? Bool ?? false))
+            return "已保存 SSH 连接「\(n)」"
+
+        case "ssh_connect":
+            guard let p = mgr.profile(named: n) else { return "找不到 SSH 连接「\(n)」" }
+            let s = mgr.connect(p)
+            for _ in 0..<120 {
+                if s.state != .connecting { break }
+                try? await Task.sleep(nanoseconds: 500_000_000)
+            }
+            var out = "\(p.displayName)：\(s.statusText)"
+            for f in s.forwards { out += "\n转发：\(f.listenDescription)" + (f.error.map { " 失败：\($0)" } ?? "") }
+            out += "\n最近日志：\n" + s.logs.suffix(8).joined(separator: "\n")
+            return out
+
+        case "ssh_disconnect":
+            if n.lowercased() == "all" { mgr.disconnectAll(); return "已断开全部 SSH 连接" }
+            guard let p = mgr.profile(named: n) else { return "找不到 SSH 连接「\(n)」" }
+            mgr.disconnect(p.id)
+            return "已断开 \(p.displayName)"
+
+        case "ssh_exec":
+            guard let p = mgr.profile(named: n) else { return "找不到 SSH 连接「\(n)」" }
+            let cmd = a["command"] as? String ?? ""
+            let out = await mgr.exec(mgr.session(p.id), cmd)
+            return out.count > 30000 ? String(out.prefix(30000)) + "\n…（输出太长，已截断）" : out
+
+        case "ssh_browser_proxy":
+            if n.isEmpty || n.lowercased() == "none" {
+                mgr.browserProfileID = nil
+                return "浏览器已恢复直连"
+            }
+            guard let p = mgr.profile(named: n) else { return "找不到 SSH 连接「\(n)」" }
+            mgr.browserProfileID = p.id
+            return mgr.session(p.id).state == .connected ? "浏览器已改为走 \(p.displayName)" : "已设置，\(p.displayName) 连上后浏览器就会走这个隧道"
+
+        default:
+            return "未知工具：\(name)"
+        }
     }
 }

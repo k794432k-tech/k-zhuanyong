@@ -4,6 +4,7 @@ import WebKit
 struct SettingsView: View {
     @ObservedObject var store: ConfigStore
     @ObservedObject var web: WebController
+    @ObservedObject private var ssh = SSHManager.shared
     @Environment(\.dismiss) private var dismiss
 
     @State private var newName = ""
@@ -42,6 +43,18 @@ struct SettingsView: View {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { onOpenScripts() }
                     } label: {
                         Label("用户脚本 / JS 控制台", systemImage: "curlybraces")
+                    }
+                    NavigationLink {
+                        SSHListView()
+                    } label: {
+                        HStack {
+                            Label("SSH 隧道", systemImage: "point.3.connected.trianglepath.dotted")
+                            Spacer()
+                            if ssh.connectedCount > 0 {
+                                Text("\(ssh.connectedCount) 个已连接" + (ssh.browserProxied ? " · 浏览器走隧道" : ""))
+                                    .font(.caption).foregroundColor(.green)
+                            }
+                        }
                     }
                 } header: {
                     Text("工具")

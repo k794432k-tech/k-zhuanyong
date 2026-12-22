@@ -2,25 +2,35 @@ name: ElementViewer
 options:
   bundleIdPrefix: com.example
   deploymentTarget:
-    iOS: "15.0"
+    iOS: "17.0"
+packages:
+  SSHCore:
+    path: Packages/SSHCore
+  SwiftTerm:
+    url: https://github.com/migueldeicaza/SwiftTerm
+    exactVersion: 1.21.0
 targets:
   ElementViewer:
     type: application
     platform: iOS
     sources: [Sources]
+    dependencies:
+      - package: SSHCore
+      - package: SwiftTerm
     info:
       path: Sources/Info.plist
       properties:
         CFBundleDisplayName: K专用
         CFBundleName: K专用
-        CFBundleShortVersionString: "2.4"
-        CFBundleVersion: "16"
+        CFBundleShortVersionString: "2.5"
+        CFBundleVersion: "17"
         UILaunchScreen: {}
         UIBackgroundModes: [audio]
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         NSPhotoLibraryAddUsageDescription: 用于把提取的图片保存到相册
         ITSAppUsesNonExemptEncryption: false
+        NSLocalNetworkUsageDescription: 用于 SSH 端口转发（在本机/局域网上监听端口）
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
         UISupportedInterfaceOrientations:
@@ -35,8 +45,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.example.elementviewer
-        MARKETING_VERSION: "2.4"
-        CURRENT_PROJECT_VERSION: "16"
+        MARKETING_VERSION: "2.5"
+        CURRENT_PROJECT_VERSION: "17"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

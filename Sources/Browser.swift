@@ -389,7 +389,7 @@ enum UIHelpers {
         let store = await MainActor.run(body: { webView?.configuration.websiteDataStore.httpCookieStore })
         let jar = await NativeHTTP.cookies(for: u, store: store)
         for (k, v) in HTTPCookie.requestHeaderFields(with: jar) { req.setValue(v, forHTTPHeaderField: k) }
-        guard let res = try? await URLSession.shared.data(for: req) else { return nil }
+        guard let res = try? await SSHManager.urlSession.data(for: req) else { return nil }
         return UIImage(data: res.0)
     }
 }

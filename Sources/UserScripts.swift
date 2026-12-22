@@ -477,7 +477,7 @@ enum NativeHTTP {
             for (k, v) in HTTPCookie.requestHeaderFields(with: jar) { req.setValue(v, forHTTPHeaderField: k) }
         }
         do {
-            let (data, resp) = try await URLSession.shared.data(for: req)
+            let (data, resp) = try await SSHManager.urlSession.data(for: req)
             var r = NativeResponse()
             if let h = resp as? HTTPURLResponse {
                 r.status = h.statusCode

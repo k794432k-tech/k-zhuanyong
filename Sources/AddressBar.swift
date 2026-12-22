@@ -13,6 +13,7 @@ struct AddressBar: View {
     @State private var text = ""
     @State private var editing = false
     @State private var toast: String?
+    @ObservedObject private var ssh = SSHManager.shared
 
     var body: some View {
         HStack(spacing: 8) {
@@ -21,6 +22,12 @@ struct AddressBar: View {
                     Image(systemName: isSecure ? "lock.fill" : "globe")
                         .font(.system(size: 12))
                         .foregroundColor(.secondary)
+                }
+
+                if ssh.browserProxied && !editing {
+                    Text("SSH").font(.caption2.weight(.bold)).foregroundColor(.white)
+                        .padding(.horizontal, 5).padding(.vertical, 2)
+                        .background(Capsule().fill(Color.green))
                 }
 
                 if web.currentTab.isPrivate && !editing {

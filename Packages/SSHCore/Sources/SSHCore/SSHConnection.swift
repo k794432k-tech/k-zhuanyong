@@ -408,7 +408,6 @@ public final class SSHConnection: @unchecked Sendable {
         let host = bindAddress(f)
         let server = try await ServerBootstrap(group: group)
             .serverChannelOption(ChannelOptions.socketOption(.so_reuseaddr), value: 1)
-            .childChannelOption(ChannelOptions.socketOption(.tcp_nodelay), value: 1)
             .bind(host: host, port: f.bindPort) { channel in
                 channel.eventLoop.makeCompletedFuture(withResultOf: {
                     try NIOAsyncChannel<ByteBuffer, ByteBuffer>(wrappingChannelSynchronously: channel)
@@ -476,7 +475,6 @@ public final class SSHConnection: @unchecked Sendable {
 
     private func openLocalChannel(host: String, port: Int) async throws -> NIOAsyncChannel<ByteBuffer, ByteBuffer> {
         try await ClientBootstrap(group: group)
-            .channelOption(ChannelOptions.socketOption(.tcp_nodelay), value: 1)
             .connectTimeout(.seconds(15))
             .connect(host: host, port: port) { channel in
                 channel.eventLoop.makeCompletedFuture(withResultOf: {
@@ -696,6 +694,16 @@ public final class SSHConnection: @unchecked Sendable {
             terminalCharacterWidth: cols, terminalRowHeight: rows,
             terminalPixelWidth: 0, terminalPixelHeight: 0,
             terminalModes: SSHTerminalModes([:]))
+        do {
+            try await runPTY(c, request, input: input, output: output)
+        } catch let e as ChannelError where e == .alreadyClosed {
+            // 远程已经退出并关闭了通道（Citadel 收尾时会再关一次），属于正常结束
+        }
+    }
+
+    private func runPTY(_ c: SSHClient, _ request: SSHChannelRequestEvent.PseudoTerminalRequest,
+                        input: AsyncStream<ShellInput>,
+                        output: @escaping @Sendable ([UInt8]) -> Void) async throws {
         try await c.withPTY(request) { inbound, outbound in
             try await withThrowingTaskGroup(of: Void.self) { group in
                 group.addTask {

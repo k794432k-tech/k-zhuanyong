@@ -41,7 +41,16 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     /// 当前标签页的网页
     var webView: WKWebView { currentTab.webView }
     /// 无痕标签页共用的临时数据（关掉 App 就没了）
-    private lazy var privateDataStore = WKWebsiteDataStore.nonPersistent()
+    private var _privateStore: WKWebsiteDataStore?
+    /// 无痕数据（第一次用到时才创建，创建后套上 SSH 代理设置）
+    private var privateDataStore: WKWebsiteDataStore {
+        if let s = _privateStore { return s }
+        let s = WKWebsiteDataStore.nonPersistent()
+        _privateStore = s
+        MainActor.assumeIsolated { SSHManager.shared.applyBrowserProxy() }
+        return s
+    }
+    var privateStoreIfCreated: WKWebsiteDataStore? { _privateStore }
 
     /// 屏幕底部的小提示（脚本 GM_notification 等）
     @Published var toast: String?
@@ -89,6 +98,10 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
 
         translator.web = self
         ai.web = self
+        MainActor.assumeIsolated {
+            SSHManager.shared.web = self
+            SSHManager.shared.applyBrowserProxy()
+        }
         tabs = [makeTab(isPrivate: false)]
         bindCurrent()
 
