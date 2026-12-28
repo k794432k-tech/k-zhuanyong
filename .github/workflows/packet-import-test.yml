@@ -1,0 +1,69 @@
+name: Packet import tests
+
+on:
+  push:
+    paths:
+      - 'Packages/PacketImport/**'
+      - '.github/workflows/packet-import-test.yml'
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    container: swift:6.1-noble
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install tools
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq tcpdump wireshark-common curl python3 zlib1g-dev >/dev/null
+
+      - name: Build
+        shell: bash
+        run: |
+          cd Packages/PacketImport
+          set +e
+          swift build -c release 2>&1 | tee /tmp/build.log
+          rc=${PIPESTATUS[0]}
+          if [ $rc -ne 0 ]; then
+            msg=$(grep -E "error:" /tmp/build.log | sort -u | head -60 | sed ':a;N;$!ba;s/%/%25/g;s/\n/%0A/g')
+            echo "::error title=build::$msg"
+          fi
+          exit $rc
+
+      - name: Capture real traffic and generate files
+        shell: bash
+        run: |
+          set -e
+          CI=Packages/PacketImport/ci
+          FX=/tmp/fx
+          mkdir -p $FX
+          python3 $CI/gen.py $FX
+          head -c 3000 /dev/urandom > $FX/post.bin
+          PORT=8099
+          nohup python3 $CI/server.py $PORT >/tmp/server.log 2>&1 &
+          sleep 1
+          tcpdump -i lo -U -w $FX/lo.pcap "tcp port $PORT" >/tmp/td1.log 2>&1 &
+          T1=$!
+          tcpdump -i any -U -w $FX/any.pcap "tcp port $PORT" >/tmp/td2.log 2>&1 &
+          T2=$!
+          sleep 2
+          U=http://127.0.0.1:$PORT
+          curl -s $U/plain $U/gzip $U/chunked $U/big -o /dev/null -o /dev/null -o /dev/null -o /dev/null
+          curl -s --data-binary 'a=1&b=中文' $U/echo -o /dev/null
+          curl -sI $U/plain -o /dev/null
+          curl -s -H 'Expect: 100-continue' --data-binary @$FX/post.bin $U/echo -o /dev/null
+          timeout 10 python3 $CI/wsclient.py $PORT
+          sleep 2
+          kill -INT $T1 $T2
+          sleep 1
+          editcap -F pcapng $FX/lo.pcap $FX/lo.pcapng
+          ls -la $FX
+          cat /tmp/td1.log /tmp/td2.log
+
+      - name: Check
+        shell: bash
+        run: |
+          BIN=$(cd Packages/PacketImport && swift build -c release --show-bin-path)/packetimport-check
+          python3 Packages/PacketImport/ci/check.py $BIN /tmp/fx 8099
