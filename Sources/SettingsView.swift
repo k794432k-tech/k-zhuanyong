@@ -5,6 +5,8 @@ struct SettingsView: View {
     @ObservedObject var store: ConfigStore
     @ObservedObject var web: WebController
     @ObservedObject private var ssh = SSHManager.shared
+    @State private var ignoreCerts = TLSTrust.allowAll
+    @State private var certExceptions = TLSTrust.exceptions
     @Environment(\.dismiss) private var dismiss
 
     @State private var newName = ""
@@ -160,6 +162,19 @@ struct SettingsView: View {
                     .onChange(of: engine) { BrowserPrefs.searchEngine = $0 }
                     Toggle("网页要求新窗口时打开新标签页", isOn: $blankNewTab)
                         .onChange(of: blankNewTab) { BrowserPrefs.blankLinksInNewTab = $0 }
+                    Toggle("忽略所有 HTTPS 证书错误", isOn: $ignoreCerts)
+                        .onChange(of: ignoreCerts) { TLSTrust.allowAll = $0 }
+                    if !certExceptions.isEmpty {
+                        NavigationLink {
+                            CertExceptionsView(hosts: $certExceptions)
+                        } label: {
+                            HStack {
+                                Text("已信任的证书例外")
+                                Spacer()
+                                Text("\(certExceptions.count) 个网站").foregroundColor(.secondary)
+                            }
+                        }
+                    }
                     Button("清除历史记录", role: .destructive) {
                         web.history.clear(since: nil)
                         alertText = "历史记录已清除"
@@ -168,7 +183,7 @@ struct SettingsView: View {
                 } header: {
                     Text("浏览器")
                 } footer: {
-                    Text("关闭「新窗口」开关后，网页里 target=_blank 的链接会在当前页打开。长按链接始终可以选「在新标签页打开」。")
+                    Text("关闭「新窗口」开关后，网页里 target=_blank 的链接会在当前页打开。长按链接始终可以选「在新标签页打开」。\n\n「忽略证书错误」用于自签名证书、内网设备、Burp / Charles 抓包等情况，对所有网页、脚本请求、AI 抓取和抓包重放生效；平时建议关闭，遇到证书错误时单独选「仍然访问」即可。")
                 }
                 .confirmationDialog("清除所有网站的 Cookie、登录状态和缓存？", isPresented: $confirmClearData, titleVisibility: .visible) {
                     Button("只清除缓存", role: .destructive) {
@@ -399,5 +414,31 @@ struct SelectorListSection: View {
         } footer: {
             Text(footer)
         }
+    }
+}
+
+
+struct CertExceptionsView: View {
+    @Binding var hosts: [String]
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(hosts, id: \.self) { h in Text(h).font(.body.monospaced()) }
+                    .onDelete { idx in
+                        for i in idx { TLSTrust.removeException(hosts[i]) }
+                        hosts = TLSTrust.exceptions
+                    }
+            } footer: {
+                Text("这些网站的证书错误会被忽略（选过「仍然访问」或「总是信任这个网站」）。左滑删除。")
+            }
+            Section {
+                Button("全部删除", role: .destructive) {
+                    TLSTrust.clearExceptions()
+                    hosts = []
+                }
+            }
+        }
+        .navigationTitle("证书例外")
     }
 }

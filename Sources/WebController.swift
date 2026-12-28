@@ -777,6 +777,40 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         webView.scrollView.refreshControl?.endRefreshing()
         if webView === self.webView { isLoading = false }
+        let ns = error as NSError
+        // 取消、被新的跳转打断、交给下载处理的都不提示
+        if ns.code == NSURLErrorCancelled || (ns.domain == "WebKitErrorDomain" && [102, 204].contains(ns.code)) { return }
+        guard webView === self.webView else { return }
+        if TLSTrust.isTLSError(error), let url = TLSTrust.failingURL(error) ?? webView.url, let host = url.host,
+           !TLSTrust.isAllowed(host) {
+            askCertificate(url: url, host: host, error: error, in: webView)
+        } else {
+            showToast("打不开：" + TLSTrust.describe(error))
+        }
+    }
+
+    /// 证书无效时和 Safari 一样提示，可以「仍然访问」
+    private func askCertificate(url: URL, host: String, error: Error, in webView: WKWebView) {
+        guard let top = UIHelpers.topViewController() else { return }
+        let a = UIAlertController(
+            title: "此连接不是私密连接",
+            message: "\(host) 的 HTTPS 证书无效或握手失败（\(TLSTrust.describe(error))）。\n\n如果这是你自己的测试服务器、内网设备，或者正在用 Burp / Charles 抓包，可以选择仍然访问；否则可能有人在冒充这个网站。",
+            preferredStyle: .alert)
+        a.addAction(UIAlertAction(title: "返回", style: .cancel))
+        a.addAction(UIAlertAction(title: "仍然访问 \(host)", style: .destructive) { [weak self, weak webView] _ in
+            TLSTrust.addException(host)
+            guard let webView else { return }
+            self?.installScripts(for: url, in: webView)
+            webView.load(URLRequest(url: url))
+        })
+        top.present(a, animated: true)
+    }
+
+    /// 服务器证书校验：默认交给系统；用户选过「仍然访问」的网站或设置里打开了忽略证书错误时放行
+    func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge,
+                 completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        let r = TLSTrust.evaluate(challenge)
+        completionHandler(r.0, r.1)
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {

@@ -111,11 +111,13 @@ final class CaptureReplayer: NSObject, URLSessionTaskDelegate {
     }
 
     private var follow = true
+    private var ignoreCert = false
 
     static let skipHeaders: Set<String> = ["host", "content-length", "connection", "accept-encoding", "transfer-encoding",
                                             "keep-alive", "proxy-connection", "upgrade", "te", "expect"]
 
-    static func send(method: String, url: String, headers: [HeaderField], body: Data?, followRedirects: Bool, timeout: Double = 60) async -> Result {
+    static func send(method: String, url: String, headers: [HeaderField], body: Data?, followRedirects: Bool,
+                     ignoreCert: Bool = false, timeout: Double = 60) async -> Result {
         guard let u = URL(string: url.trimmed), u.scheme != nil else {
             return Result(response: nil, data: Data(), error: NSError(domain: "replay", code: 1, userInfo: [NSLocalizedDescriptionKey: "网址不对"]), ms: 0)
         }
@@ -133,10 +135,13 @@ final class CaptureReplayer: NSObject, URLSessionTaskDelegate {
         cfg.httpCookieStorage = nil
         cfg.urlCache = nil
         cfg.httpShouldSetCookies = false
+        // 允许只支持旧 TLS 的服务器
+        cfg.tlsMinimumSupportedProtocolVersion = .TLSv10
         // 浏览器走 SSH 隧道时，重放也走隧道
         if let p = SSHProxySession.get()?.configuration.proxyConfigurations { cfg.proxyConfigurations = p }
         let me = CaptureReplayer()
         me.follow = followRedirects
+        me.ignoreCert = ignoreCert
         let session = URLSession(configuration: cfg, delegate: me, delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
         let t0 = Date()
@@ -146,6 +151,12 @@ final class CaptureReplayer: NSObject, URLSessionTaskDelegate {
         } catch {
             return Result(response: nil, data: Data(), error: error, ms: Int(Date().timeIntervalSince(t0) * 1000))
         }
+    }
+
+    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        let r = TLSTrust.evaluate(challenge, force: ignoreCert)
+        completionHandler(r.0, r.1)
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
@@ -168,7 +179,7 @@ final class CaptureReplayer: NSObject, URLSessionTaskDelegate {
             item.resBody = BodyText.string(r.data, contentType: res.value(forHTTPHeaderField: "Content-Type") ?? res.mimeType)
             item.size = r.data.count
         }
-        item.error = r.error?.localizedDescription
+        item.error = r.error.map { TLSTrust.describe($0) }
         item.duration = r.ms
         item.frame = "replay"
         item.finished = true
@@ -190,6 +201,8 @@ struct ReplayEditorView: View {
     @State private var headersText = ""
     @State private var bodyText = ""
     @State private var follow = false
+    @State private var ignoreCert = false
+    @State private var lastTLSError = false
     @State private var sending = false
     @State private var result: CaptureItem?
     @State private var full: FullText?
@@ -217,6 +230,7 @@ struct ReplayEditorView: View {
                             .keyboardType(.URL)
                     }
                     Toggle("跟随跳转（3xx）", isOn: $follow)
+                    Toggle("忽略证书错误（自签名 / 抓包证书）", isOn: $ignoreCert)
                 }
                 Section {
                     TextEditor(text: $headersText)
@@ -258,6 +272,12 @@ struct ReplayEditorView: View {
                                 .textSelection(.enabled)
                             Button("查看完整响应（\(b.count) 字符）") { full = FullText(title: "响应内容", text: b) }
                         }
+                        if lastTLSError && !ignoreCert {
+                            Button {
+                                ignoreCert = true
+                                send()
+                            } label: { Label("忽略证书错误，再发一次", systemImage: "exclamationmark.shield") }
+                        }
                         Text("已加到抓包列表").font(.caption).foregroundColor(.secondary)
                     }
                 }
@@ -277,6 +297,7 @@ struct ReplayEditorView: View {
                 guard !loaded else { return }
                 loaded = true
                 if let s = source {
+                    ignoreCert = TLSTrust.isAllowed(URL(string: s.url)?.host ?? "")
                     method = s.method == "WS" ? "GET" : s.method
                     url = s.url
                     headersText = CaptureStore.headersText(s.reqHeaders)
@@ -300,13 +321,14 @@ struct ReplayEditorView: View {
         }
         let body = binaryBody ?? (bodyText.isEmpty ? nil : Data(bodyText.utf8))
         sending = true
-        let m = method, u = url, f = follow, src = source
+        let m = method, u = url, f = follow, src = source, ic = ignoreCert
         Task {
-            let r = await CaptureReplayer.send(method: m, url: u, headers: headers, body: body, followRedirects: f)
+            let r = await CaptureReplayer.send(method: m, url: u, headers: headers, body: body, followRedirects: f, ignoreCert: ic)
             let item = CaptureReplayer.item(method: m, url: u, headers: headers, body: body, result: r, from: src)
             await MainActor.run {
                 capture.addItem(item)
                 result = item
+                lastTLSError = r.error.map(TLSTrust.isTLSError) ?? false
                 sending = false
             }
         }

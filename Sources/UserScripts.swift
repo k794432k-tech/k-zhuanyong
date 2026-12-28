@@ -477,7 +477,7 @@ enum NativeHTTP {
             for (k, v) in HTTPCookie.requestHeaderFields(with: jar) { req.setValue(v, forHTTPHeaderField: k) }
         }
         do {
-            let (data, resp) = try await SSHManager.urlSession.data(for: req)
+            let (data, resp) = try await SSHManager.urlSession.data(for: req, delegate: TLSTrust.Delegate())
             var r = NativeResponse()
             if let h = resp as? HTTPURLResponse {
                 r.status = h.statusCode
@@ -488,7 +488,7 @@ enum NativeHTTP {
             r.text = decodeText(data, contentType: r.headers["content-type"])
             return r
         } catch {
-            return NativeResponse(error: error.localizedDescription)
+            return NativeResponse(error: TLSTrust.describe(error))
         }
     }
 

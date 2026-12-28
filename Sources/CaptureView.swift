@@ -435,6 +435,7 @@ struct CaptureDetailView: View {
     @State private var fullText: FullText?
     @State private var playing: PlayableURL?
     @State private var replaying = false
+    @State private var tlsRetry: CaptureItem?
     @State private var editing: CaptureItem?
 
     var body: some View {
@@ -465,18 +466,33 @@ struct CaptureDetailView: View {
         .sheet(item: $editing) { it in
             ReplayEditorView(capture: capture, source: it)
         }
+        .alert("HTTPS 证书错误", isPresented: Binding(get: { tlsRetry != nil }, set: { if !$0 { tlsRetry = nil } })) {
+            Button("忽略证书错误重试") { if let it = tlsRetry { replay(it, ignoreCert: true) }; tlsRetry = nil }
+            Button("总是信任这个网站") {
+                if let it = tlsRetry, let h = URL(string: it.url)?.host { TLSTrust.addException(h); replay(it) }
+                tlsRetry = nil
+            }
+            Button("取消", role: .cancel) { tlsRetry = nil }
+        } message: {
+            Text("连接 \(URL(string: tlsRetry?.url ?? "")?.host ?? "") 时 HTTPS 握手失败。通常是证书无效（自签名、过期、域名不符，或 Burp / Charles 等抓包工具的证书）。只在你确认这个服务器可信时才忽略。")
+        }
     }
 
-    private func replay(_ item: CaptureItem) {
+    private func replay(_ item: CaptureItem, ignoreCert: Bool = false) {
         replaying = true
         Task {
             let r = await CaptureReplayer.send(method: item.method, url: item.url, headers: item.reqHeaders,
-                                               body: item.requestBodyData, followRedirects: false)
+                                               body: item.requestBodyData, followRedirects: false,
+                                               ignoreCert: ignoreCert || TLSTrust.isAllowed(URL(string: item.url)?.host ?? ""))
             let new = CaptureReplayer.item(method: item.method, url: item.url, headers: item.reqHeaders,
                                            body: item.requestBodyData, result: r, from: item)
             await MainActor.run {
                 capture.addItem(new)
                 replaying = false
+                if let e = r.error, TLSTrust.isTLSError(e), !ignoreCert {
+                    tlsRetry = item
+                    return
+                }
                 let msg = new.status > 0 ? "重放完成：\(new.status)，\(new.duration ?? 0) ms，已加到列表" : "重放失败：\(new.error ?? "")"
                 withAnimation { toast = msg }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { withAnimation { toast = nil } }
