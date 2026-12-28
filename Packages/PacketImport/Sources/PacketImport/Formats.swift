@@ -355,7 +355,7 @@ enum ZipReader {
 enum RawHTTPImporter {
     static func parse(_ text: String) throws -> ImportResult {
         // 统一换行，按报文起始行切开
-        let norm = text.replacingOccurrences(of: "\r\n", with: "\n")
+        let norm = stripCR(text)
         var blocks: [String] = []
         var cur: [String] = []
         let lines = norm.components(separatedBy: "\n")
@@ -414,11 +414,10 @@ enum RawHTTPImporter {
 enum CurlImporter {
     static func parse(_ text: String) throws -> ImportResult {
         // 去掉续行，按 curl 开头切成多条命令
-        let joined = text.replacingOccurrences(of: "\\\r\n", with: " ").replacingOccurrences(of: "\\\n", with: " ")
-            .replacingOccurrences(of: "^\r\n", with: " ").replacingOccurrences(of: "^\n", with: " ")
+        let joined = stripCR(text).replacingOccurrences(of: "\\\n", with: " ").replacingOccurrences(of: "^\n", with: " ")
         var cmds: [String] = []
         var cur = ""
-        for line in joined.components(separatedBy: .newlines) {
+        for line in joined.components(separatedBy: "\n") {
             let t = line.trimmingCharacters(in: .whitespaces)
             if t.hasPrefix("curl ") || t == "curl" {
                 if !cur.isEmpty { cmds.append(cur) }

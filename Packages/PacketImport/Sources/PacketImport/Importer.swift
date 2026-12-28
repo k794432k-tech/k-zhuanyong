@@ -43,7 +43,7 @@ public enum PacketImporter {
 
     /// 粘贴的文字：HAR JSON、cURL 命令、原始 HTTP 报文
     public static func importText(_ text: String) throws -> ImportResult {
-        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let t = stripCR(text).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { throw PacketImportError.empty("内容是空的") }
         if t.hasPrefix("{") || t.hasPrefix("[") || t.hasPrefix("<") {
             return try importData(Data(t.utf8), filename: "")

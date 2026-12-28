@@ -144,6 +144,11 @@ enum Dates {
     }
 }
 
+/// 去掉所有 \r（统一成 \n 换行）。按 Unicode 标量处理，因为 "\r\n" 在 Swift 里是一个字符
+func stripCR(_ s: String) -> String {
+    String(String.UnicodeScalarView(s.unicodeScalars.filter { $0 != "\r" }))
+}
+
 func decodeBase64(_ s: String) -> Data? {
     let clean = s.filter { !$0.isWhitespace }
     if let d = Data(base64Encoded: clean) { return d }

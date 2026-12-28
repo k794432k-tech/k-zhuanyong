@@ -201,8 +201,12 @@ enum HTTPParse {
         if let e = d.range(of: [13, 10, 13, 10], from: i) { end = e }
         if let e2 = d.range(of: [10, 10], from: i), end == nil || e2 < end! { end = e2; sepLen = 2 }
         guard let e = end else { return nil }
-        let text = String(decoding: d.sub(i, e - i), as: UTF8.self)
-        var lines = text.components(separatedBy: "\n").map { $0.hasSuffix("\r") ? String($0.dropLast()) : $0 }
+        // 按字节切行（"\r\n" 在 Swift 里是一个字符，不能按字符串切）
+        var lines: [String] = d.sub(i, e - i).split(separator: 10, omittingEmptySubsequences: false).map { l in
+            var b = Data(l)
+            if b.last == 13 { b.removeLast() }
+            return String(decoding: b, as: UTF8.self)
+        }
         guard !lines.isEmpty else { return nil }
         let first = lines.removeFirst()
         var h: HTTPHead
