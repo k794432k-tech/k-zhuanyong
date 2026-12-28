@@ -1,5 +1,6 @@
 import Foundation
 import WebKit
+import ExtensionImport
 
 /// 安全防护（强化模式）：不改内核，而是砍掉漏洞利用链常用的能力 + 挡恶意域名。
 /// 真正修 WebKit 内核漏洞只能靠把 iOS 更新到最新版本。
