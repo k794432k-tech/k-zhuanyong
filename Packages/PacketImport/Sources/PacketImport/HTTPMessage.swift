@@ -268,9 +268,8 @@ enum HTTPParse {
         if h.chunked {
             let r = BodyDecoder.dechunk(body)
             if r.consumed > 0 || r.complete { body = r.body }
-        } else if let cl = h.contentLength, cl < body.count {
-            body = body.sub(0, cl)
         }
+        // 单个报文不按 Content-Length 截断：Burp 等改过的请求，长度常常没更新
         let (dec, n) = BodyDecoder.decode(body, encoding: h.header("content-encoding"))
         body = dec
         note = n

@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import PacketImport
 
 // MARK: - 类型
 
@@ -135,6 +136,8 @@ final class CaptureStore: ObservableObject {
 
     @Published private(set) var hits: [String: SearchHit] = [:]
     @Published private(set) var searching = false
+    /// 从「文件」App / 分享打开的数据包，等抓包窗口来处理
+    @Published var pendingImport: [(String, Result<ImportResult, Error>)]?
 
     /// 开始/停止时通知网页
     var onRecordingChanged: ((Bool) -> Void)?
@@ -144,7 +147,7 @@ final class CaptureStore: ObservableObject {
     private var seq = 0
     private var flushPending = false
     private var searchGen = 0
-    private let maxItems = 3000
+    private let maxItems = 20000
 
     init() {
         if let saved = UserDefaults.standard.array(forKey: "ev.capTypes") as? [String] {
@@ -313,6 +316,19 @@ final class CaptureStore: ObservableObject {
         }
     }
 
+    // MARK: 导入 / 重放（不管是否在抓包都加进来）
+
+    @discardableResult
+    func addItems(_ list: [CaptureItem]) -> Int {
+        for var it in list {
+            it.seq = nextSeq()
+            append(it)
+        }
+        return list.count
+    }
+
+    func addItem(_ item: CaptureItem) { addItems([item]) }
+
     // MARK: 内部
 
     private func nextSeq() -> Int { seq += 1; return seq }
@@ -332,7 +348,7 @@ final class CaptureStore: ObservableObject {
 
     private func append(_ item: CaptureItem) {
         if buffer.count >= maxItems {
-            buffer.removeFirst(500)
+            buffer.removeFirst(2000)
             index = Dictionary(uniqueKeysWithValues: buffer.enumerated().map { ($1.id, $0) })
         }
         index[item.id] = buffer.count
@@ -443,13 +459,23 @@ final class CaptureStore: ObservableObject {
             ]
             if let b = it.reqBody {
                 let ct = it.reqHeaders.first { $0.name.lowercased() == "content-type" }?.value ?? "text/plain"
-                req["postData"] = ["mimeType": ct, "text": b] as [String: String]
+                if b.hasPrefix("[二进制数据 "), let d = CaptureItem.bytes(b) {
+                    req["postData"] = ["mimeType": ct, "text": d.base64EncodedString(), "encoding": "base64"] as [String: String]
+                } else {
+                    req["postData"] = ["mimeType": ct, "text": b] as [String: String]
+                }
+            }
+            var content: [String: Any] = ["size": it.size ?? (it.resBody?.utf8.count ?? 0), "mimeType": it.mime, "text": it.resBody ?? ""]
+            if let b = it.resBody, b.hasPrefix("[二进制数据 "), let d = CaptureItem.bytes(b) {
+                content["text"] = d.base64EncodedString()
+                content["encoding"] = "base64"
+                content["size"] = d.count
             }
             let res: [String: Any] = [
                 "status": it.status, "statusText": it.statusText, "httpVersion": "HTTP/1.1",
                 "headers": hdrs(it.resHeaders), "cookies": [] as [Any], "redirectURL": "", "headersSize": -1,
                 "bodySize": it.size ?? -1,
-                "content": ["size": it.size ?? (it.resBody?.utf8.count ?? 0), "mimeType": it.mime, "text": it.resBody ?? ""] as [String: Any],
+                "content": content,
             ]
             var e: [String: Any] = [
                 "startedDateTime": iso.string(from: it.start),

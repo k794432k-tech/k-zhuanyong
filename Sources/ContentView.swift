@@ -154,6 +154,15 @@ struct ContentView: View {
         .sheet(isPresented: $showCapture) {
             CaptureView(capture: web.capture, onOpenURL: { u in web.newTab(url: u) })
         }
+        .onOpenURL { url in
+            // 从「文件」App 或其他 App 分享过来的抓包文件
+            guard url.isFileURL, CaptureFileImport.isPacketFile(url) else { return }
+            Task {
+                let r = await CaptureFileImport.load(urls: [url])
+                web.capture.pendingImport = r
+                showCapture = true
+            }
+        }
         .sheet(isPresented: $showSettings) {
             SettingsView(store: store, web: web,
                          onOpenCapture: { showCapture = true },

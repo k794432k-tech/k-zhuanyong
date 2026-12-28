@@ -1,3 +1,4 @@
+import PacketImport
 import SwiftUI
 import UIKit
 
@@ -41,6 +42,12 @@ struct CaptureView: View {
 
     @State private var shareURL: URL?
     @State private var toast: String?
+    @State private var importing = false
+    @State private var loadingImport = false
+    @State private var waiting: [(String, Result<ImportResult, Error>)] = []
+    @State private var askMode = false
+    @State private var summary: ImportSummary?
+    @State private var newRequest = false
 
     var body: some View {
         NavigationView {
@@ -62,8 +69,44 @@ struct CaptureView: View {
                 ToolbarItem(placement: .primaryAction) { moreMenu }
             }
             .overlay(alignment: .bottom) { toastView }
+            .overlay {
+                if loadingImport {
+                    VStack(spacing: 10) {
+                        ProgressView()
+                        Text("正在解析数据包…").font(.footnote)
+                    }
+                    .padding(22)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+                }
+            }
         }
         .navigationViewStyle(.stack)
+        .fileImporter(isPresented: $importing, allowedContentTypes: CaptureFileImport.contentTypes,
+                      allowsMultipleSelection: true) { r in
+            guard case .success(let urls) = r, !urls.isEmpty else { return }
+            loadingImport = true
+            Task {
+                let res = await CaptureFileImport.load(urls: urls)
+                loadingImport = false
+                receive(res)
+            }
+        }
+        .onReceive(capture.$pendingImport) { p in
+            guard let p else { return }
+            capture.pendingImport = nil
+            receive(p)
+        }
+        .confirmationDialog("列表里已经有 \(capture.items.count) 条数据包", isPresented: $askMode, titleVisibility: .visible) {
+            Button("追加到列表") { finishImport(replace: false) }
+            Button("清空后导入", role: .destructive) { finishImport(replace: true) }
+            Button("取消", role: .cancel) { waiting = [] }
+        }
+        .alert(item: $summary) { s in
+            Alert(title: Text(s.title), message: Text(s.message), dismissButton: .default(Text("好")))
+        }
+        .sheet(isPresented: $newRequest) {
+            ReplayEditorView(capture: capture, source: nil)
+        }
         .sheet(item: Binding(
             get: { shareURL.map { ShareFile(url: $0) } },
             set: { if $0 == nil { shareURL = nil } }
@@ -186,12 +229,42 @@ struct CaptureView: View {
         }
     }
 
+    private func importClipboard() {
+        guard let text = UIPasteboard.general.string, !text.trimmed.isEmpty else {
+            summary = ImportSummary(title: "剪贴板是空的", message: "先复制 HAR 内容、cURL 命令或原始 HTTP 报文")
+            return
+        }
+        loadingImport = true
+        Task {
+            let r = await CaptureFileImport.load(text: text)
+            loadingImport = false
+            receive([("剪贴板", r)])
+        }
+    }
+
+    private func receive(_ res: [(String, Result<ImportResult, Error>)]) {
+        waiting = res
+        let anyOK = res.contains { if case .success = $0.1 { return true } else { return false } }
+        if anyOK && !capture.items.isEmpty {
+            askMode = true
+        } else {
+            finishImport(replace: false)
+        }
+    }
+
+    private func finishImport(replace: Bool) {
+        let s = capture.applyImports(waiting, replace: replace)
+        waiting = []
+        if !capture.query.isEmpty { capture.query = "" }
+        summary = s
+    }
+
     private var emptyText: String {
         if !capture.query.trimmed.isEmpty {
             return capture.searching ? "搜索中…" : "没有找到包含「\(capture.query.trimmed)」的数据包"
         }
         if capture.items.isEmpty {
-            return capture.recording ? "正在抓包，去网页上操作一下就会出现请求" : "点「开始抓包」，然后回到网页操作。\n抓包时可以关掉这个窗口，抓到的数据会保留。"
+            return capture.recording ? "正在抓包，去网页上操作一下就会出现请求" : "点「开始抓包」，然后回到网页操作。\n抓包时可以关掉这个窗口，抓到的数据会保留。\n\n也可以点右上角 ⋯ →「导入数据包文件」，导入 HAR、pcap、Charles、Burp、Fiddler 等抓包工具保存的数据包。"
         }
         return "当前勾选的类型没有数据"
     }
@@ -208,6 +281,11 @@ struct CaptureView: View {
                 Toggle(isOn: $capture.clearOnNavigate) {
                     Label("打开新页面时清空", systemImage: "arrow.clockwise")
                 }
+            }
+            Section {
+                Button { importing = true } label: { Label("导入数据包文件…", systemImage: "square.and.arrow.down") }
+                Button { importClipboard() } label: { Label("从剪贴板导入（HAR / cURL / 原始报文）", systemImage: "doc.on.clipboard") }
+                Button { newRequest = true } label: { Label("新建请求（手动发送）", systemImage: "paperplane") }
             }
             Section {
                 Button {
@@ -356,6 +434,8 @@ struct CaptureDetailView: View {
     @State private var toast: String?
     @State private var fullText: FullText?
     @State private var playing: PlayableURL?
+    @State private var replaying = false
+    @State private var editing: CaptureItem?
 
     var body: some View {
         Group {
@@ -382,6 +462,26 @@ struct CaptureDetailView: View {
         .fullScreenCover(item: $playing) { p in
             PlayerScreen(url: p.url, referer: nil)
         }
+        .sheet(item: $editing) { it in
+            ReplayEditorView(capture: capture, source: it)
+        }
+    }
+
+    private func replay(_ item: CaptureItem) {
+        replaying = true
+        Task {
+            let r = await CaptureReplayer.send(method: item.method, url: item.url, headers: item.reqHeaders,
+                                               body: item.requestBodyData, followRedirects: false)
+            let new = CaptureReplayer.item(method: item.method, url: item.url, headers: item.reqHeaders,
+                                           body: item.requestBodyData, result: r, from: item)
+            await MainActor.run {
+                capture.addItem(new)
+                replaying = false
+                let msg = new.status > 0 ? "重放完成：\(new.status)，\(new.duration ?? 0) ms，已加到列表" : "重放失败：\(new.error ?? "")"
+                withAnimation { toast = msg }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { withAnimation { toast = nil } }
+            }
+        }
     }
 
     private var q: String { capture.query.trimmed }
@@ -402,7 +502,7 @@ struct CaptureDetailView: View {
                 if let s = item.size { row("大小", formatBytes(s)) }
                 if let d = item.duration { row("耗时", "\(d) ms") }
                 row("时间", fullTime(item.start))
-                row("来源", item.frame == "iframe" ? "iframe 子页面" : "主页面")
+                row("来源", item.frame == "iframe" ? "iframe 子页面" : item.frame == "import" ? "导入的文件" : item.frame == "replay" ? "重放" : "主页面")
                 if let e = item.error, item.status > 0 { row("错误", e) }
                 if let n = item.note {
                     Text(n).font(.caption).foregroundColor(.secondary)
@@ -412,6 +512,16 @@ struct CaptureDetailView: View {
             Section("操作") {
                 Button { copy(item.url) } label: { Label("复制网址", systemImage: "link") }
                 Button { copy(capture.curl(item)) } label: { Label("复制为 cURL", systemImage: "terminal") }
+                if item.type != .websocket && item.method != "WS" && item.url.lowercased().hasPrefix("http") {
+                    Button { replay(item) } label: {
+                        HStack {
+                            Label("重放（原样再发一次）", systemImage: "arrow.clockwise")
+                            if replaying { Spacer(); ProgressView() }
+                        }
+                    }
+                    .disabled(replaying)
+                    Button { editing = item } label: { Label("编辑后重放", systemImage: "square.and.pencil") }
+                }
                 if item.type == .media || item.url.lowercased().contains(".m3u8") || item.url.lowercased().contains(".mp4") {
                     Button {
                         if let u = URL(string: item.url) { playing = PlayableURL(url: u) }

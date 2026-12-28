@@ -6,6 +6,8 @@ options:
 packages:
   SSHCore:
     path: Packages/SSHCore
+  PacketImport:
+    path: Packages/PacketImport
   SwiftTerm:
     url: https://github.com/migueldeicaza/SwiftTerm
     exactVersion: 1.21.0
@@ -17,13 +19,14 @@ targets:
     dependencies:
       - package: SSHCore
       - package: SwiftTerm
+      - package: PacketImport
     info:
       path: Sources/Info.plist
       properties:
         CFBundleDisplayName: K专用
         CFBundleName: K专用
-        CFBundleShortVersionString: "2.5"
-        CFBundleVersion: "17"
+        CFBundleShortVersionString: "2.6"
+        CFBundleVersion: "18"
         UILaunchScreen: {}
         UIBackgroundModes: [audio]
         UIFileSharingEnabled: true
@@ -31,6 +34,43 @@ targets:
         NSPhotoLibraryAddUsageDescription: 用于把提取的图片保存到相册
         ITSAppUsesNonExemptEncryption: false
         NSLocalNetworkUsageDescription: 用于 SSH 端口转发（在本机/局域网上监听端口）
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: 抓包数据
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - com.kzhuanyong.har
+              - com.kzhuanyong.pcap
+              - com.kzhuanyong.pcapng
+              - com.kzhuanyong.chlsj
+              - com.kzhuanyong.saz
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: com.kzhuanyong.har
+            UTTypeDescription: HTTP Archive
+            UTTypeConformsTo: [public.json, public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [har]
+          - UTTypeIdentifier: com.kzhuanyong.pcap
+            UTTypeDescription: pcap 抓包文件
+            UTTypeConformsTo: [public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [pcap, cap, dmp]
+              public.mime-type: [application/vnd.tcpdump.pcap]
+          - UTTypeIdentifier: com.kzhuanyong.pcapng
+            UTTypeDescription: pcapng 抓包文件
+            UTTypeConformsTo: [public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [pcapng]
+          - UTTypeIdentifier: com.kzhuanyong.chlsj
+            UTTypeDescription: Charles JSON Session
+            UTTypeConformsTo: [public.json, public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [chlsj]
+          - UTTypeIdentifier: com.kzhuanyong.saz
+            UTTypeDescription: Fiddler Session Archive
+            UTTypeConformsTo: [public.zip-archive, public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [saz]
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
         UISupportedInterfaceOrientations:
@@ -45,8 +85,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.example.elementviewer
-        MARKETING_VERSION: "2.5"
-        CURRENT_PROJECT_VERSION: "17"
+        MARKETING_VERSION: "2.6"
+        CURRENT_PROJECT_VERSION: "18"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
