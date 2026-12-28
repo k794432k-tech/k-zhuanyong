@@ -150,7 +150,7 @@ public enum FilterListConverter {
     }
 
     /// ABP 网址匹配 → Safari url-filter 正则
-    static func toRegex(_ raw: String) -> String {
+    public static func toRegex(_ raw: String) -> String {
         var s = raw
         var prefix = ""
         var suffix = ""
