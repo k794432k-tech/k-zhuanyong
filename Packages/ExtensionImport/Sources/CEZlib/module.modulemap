@@ -1,0 +1,5 @@
+module CEZlib [system] {
+    header "shim.h"
+    link "z"
+    export *
+}

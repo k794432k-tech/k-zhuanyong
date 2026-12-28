@@ -1,0 +1,27 @@
+name: Extension import tests
+on:
+  push:
+    paths: ['Packages/ExtensionImport/**', '.github/workflows/ext-import-test.yml']
+  workflow_dispatch:
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    container: swift:6.1-noble
+    steps:
+      - uses: actions/checkout@v4
+      - run: apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3 zlib1g-dev >/dev/null
+      - name: Build
+        shell: bash
+        run: |
+          cd Packages/ExtensionImport
+          set +e
+          swift build -c release 2>&1 | tee /tmp/b.log
+          rc=${PIPESTATUS[0]}
+          [ $rc -ne 0 ] && echo "::error title=build::$(grep -E 'error:' /tmp/b.log | sort -u | head -60 | sed ':a;N;$!ba;s/%/%25/g;s/\n/%0A/g')"
+          exit $rc
+      - name: Test
+        shell: bash
+        run: |
+          python3 Packages/ExtensionImport/ci/gen.py /tmp/ext
+          BIN=$(cd Packages/ExtensionImport && swift build -c release --show-bin-path)/extimport-check
+          python3 Packages/ExtensionImport/ci/check.py $BIN /tmp/ext
