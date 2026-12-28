@@ -216,7 +216,7 @@ struct CaptureView: View {
                 NavigationLink(destination: CaptureDetailView(capture: capture, id: item.id, onOpenURL: { u in
                     onOpenURL(u)
                     dismiss()
-                })) {
+                }, onClose: { dismiss() })) {
                     CaptureRow(item: item, hit: capture.hits[item.id], query: capture.query.trimmed)
                 }
                 .contextMenu {
@@ -430,6 +430,7 @@ struct CaptureDetailView: View {
     @ObservedObject var capture: CaptureStore
     let id: String
     var onOpenURL: (String) -> Void
+    var onClose: () -> Void = {}
 
     @State private var toast: String?
     @State private var fullText: FullText?
@@ -537,6 +538,13 @@ struct CaptureDetailView: View {
                     }
                     .disabled(replaying)
                     Button { editing = item } label: { Label("编辑后重放", systemImage: "square.and.pencil") }
+                }
+                if (item.type == .document || item.method == "GET") && item.url.lowercased().hasPrefix("http")
+                    && item.reqHeaders.contains(where: { $0.name.lowercased() == "cookie" }) {
+                    Button {
+                        SSHManager.shared.web?.openAuthenticated(url: item.url, headers: item.reqHeaders)
+                        onClose()   // 关闭抓包窗口回到浏览器（页面已由 openAuthenticated 打开）
+                    } label: { Label("带 Cookie 在浏览器打开（免登录）", systemImage: "person.badge.key") }
                 }
                 if item.type == .media || item.url.lowercased().contains(".m3u8") || item.url.lowercased().contains(".mp4") {
                     Button {

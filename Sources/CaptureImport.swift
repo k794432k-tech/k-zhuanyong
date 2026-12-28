@@ -203,6 +203,7 @@ struct ReplayEditorView: View {
     @State private var follow = false
     @State private var ignoreCert = false
     @State private var lastTLSError = false
+    @State private var openAfterSend = false
     @State private var sending = false
     @State private var result: CaptureItem?
     @State private var full: FullText?
@@ -231,6 +232,7 @@ struct ReplayEditorView: View {
                     }
                     Toggle("跟随跳转（3xx）", isOn: $follow)
                     Toggle("忽略证书错误（自签名 / 抓包证书）", isOn: $ignoreCert)
+                    Toggle("发送后在浏览器打开此网页（带上 Cookie，免登录）", isOn: $openAfterSend)
                 }
                 Section {
                     TextEditor(text: $headersText)
@@ -272,6 +274,9 @@ struct ReplayEditorView: View {
                                 .textSelection(.enabled)
                             Button("查看完整响应（\(b.count) 字符）") { full = FullText(title: "响应内容", text: b) }
                         }
+                        Button {
+                            openInBrowser()
+                        } label: { Label("在浏览器打开此网页（免登录）", systemImage: "safari") }
                         if lastTLSError && !ignoreCert {
                             Button {
                                 ignoreCert = true
@@ -302,6 +307,10 @@ struct ReplayEditorView: View {
                     url = s.url
                     headersText = CaptureStore.headersText(s.reqHeaders)
                     if let b = s.reqBody, !b.hasPrefix("[二进制数据 ") { bodyText = b }
+                    // 带 Cookie 的 GET 请求（一般是页面）默认发送后打开
+                    if method == "GET", s.reqHeaders.contains(where: { $0.name.lowercased() == "cookie" }) {
+                        openAfterSend = true
+                    }
                 }
             }
         }
@@ -310,6 +319,18 @@ struct ReplayEditorView: View {
     private var binaryBody: Data? {
         guard let b = source?.reqBody, b.hasPrefix("[二进制数据 "), bodyText.isEmpty else { return nil }
         return source?.requestBodyData
+    }
+
+    private func currentHeaders() -> [HeaderField] {
+        headersText.components(separatedBy: "\n").compactMap { line in
+            if line.hasPrefix(":") { return nil }
+            guard let c = line.firstIndex(of: ":"), c != line.startIndex else { return nil }
+            return HeaderField(name: String(line[..<c]).trimmed, value: String(line[line.index(after: c)...]).trimmed)
+        }
+    }
+
+    private func openInBrowser() {
+        SSHManager.shared.web?.openAuthenticated(url: url, headers: currentHeaders())
     }
 
     private func send() {
@@ -330,6 +351,7 @@ struct ReplayEditorView: View {
                 result = item
                 lastTLSError = r.error.map(TLSTrust.isTLSError) ?? false
                 sending = false
+                if openAfterSend, r.error == nil { openInBrowser(); dismiss() }
             }
         }
     }

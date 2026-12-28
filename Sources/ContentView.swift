@@ -154,6 +154,13 @@ struct ContentView: View {
         .sheet(isPresented: $showCapture) {
             CaptureView(capture: web.capture, onOpenURL: { u in web.newTab(url: u) })
         }
+        .onAppear {
+            web.requestShowBrowser = {
+                showCapture = false; showSettings = false; showAI = false
+                showScripts = false; showBookmarks = false; showTabs = false
+                showHistory = false; showDownloads = false
+            }
+        }
         .onOpenURL { url in
             // 从「文件」App 或其他 App 分享过来的抓包文件
             guard url.isFileURL, CaptureFileImport.isPacketFile(url) else { return }

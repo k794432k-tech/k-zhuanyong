@@ -28,6 +28,8 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     let store: ConfigStore
     let translator = PageTranslator()
     let capture = CaptureStore()
+    /// 请求把所有弹出的面板（抓包、设置等）关掉，回到浏览器。由 ContentView 设置
+    var requestShowBrowser: (() -> Void)?
     let scripts = ScriptStore()
     let bookmarks = BookmarkStore()
     let history = HistoryStore()
@@ -193,6 +195,82 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
         }
         saveTabs()
         return t
+    }
+
+    /// 新建标签页并加载一个带自定义请求头的请求（首个请求会带上这些头）
+    @discardableResult
+    func newTab(request: URLRequest, background: Bool = false) -> BrowserTab {
+        let t = makeTab(isPrivate: false)
+        let insertAt = min(currentIndex + 1, tabs.count)
+        tabs.insert(t, at: insertAt)
+        if let u = request.url { installScripts(for: u, in: t.webView) }
+        t.webView.load(request)
+        if background {
+            if insertAt <= currentIndex { currentIndex += 1 }
+            showToast("已在新标签页打开")
+        } else {
+            select(insertAt)
+        }
+        saveTabs()
+        return t
+    }
+
+    /// 用一条请求的请求头（尤其是 Cookie）打开网页：把 Cookie 写进浏览器，免登录打开
+    func openAuthenticated(url urlString: String, headers: [HeaderField], background: Bool = false) {
+        guard let url = URL(string: urlString.trimmed), let host = url.host,
+              ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
+            showToast("网址不对，无法打开")
+            return
+        }
+        let secure = url.scheme?.lowercased() == "https"
+        // 1) 解析 Cookie 请求头，写进普通标签页用的 Cookie 仓库
+        var cookies: [HTTPCookie] = []
+        for h in headers where h.name.lowercased() == "cookie" {
+            for pair in h.value.components(separatedBy: ";") {
+                let kv = pair.trimmingCharacters(in: .whitespaces)
+                guard let eq = kv.firstIndex(of: "="), eq != kv.startIndex else { continue }
+                let name = String(kv[..<eq]).trimmingCharacters(in: .whitespaces)
+                let value = String(kv[kv.index(after: eq)...])
+                guard !name.isEmpty else { continue }
+                var props: [HTTPCookiePropertyKey: Any] = [
+                    .name: name, .value: value, .domain: host, .path: "/",
+                    .expires: Date(timeIntervalSinceNow: 60 * 60 * 24 * 30),
+                ]
+                if secure { props[.secure] = "TRUE" }
+                if let c = HTTPCookie(properties: props) { cookies.append(c) }
+                // 很多站的登录 Cookie 存在父域（.example.com），同时也写一份到父域
+                if let parent = Self.parentDomain(host) {
+                    props[.domain] = "." + parent
+                    if let c2 = HTTPCookie(properties: props) { cookies.append(c2) }
+                }
+            }
+        }
+        // 2) 其他请求头（Authorization、Referer、User-Agent 等）附在首个请求上
+        var req = URLRequest(url: url)
+        let skip: Set<String> = ["cookie", "host", "content-length", "connection", "accept-encoding",
+                                 "transfer-encoding", "keep-alive", "proxy-connection", "upgrade", "te"]
+        for h in headers {
+            let n = h.name.trimmingCharacters(in: .whitespaces)
+            if n.isEmpty || n.hasPrefix(":") || skip.contains(n.lowercased()) { continue }
+            req.setValue(h.value, forHTTPHeaderField: n)
+        }
+        let store = WKWebsiteDataStore.default().httpCookieStore
+        let group = DispatchGroup()
+        for c in cookies { group.enter(); store.setCookie(c) { group.leave() } }
+        group.notify(queue: .main) { [weak self] in
+            guard let self else { return }
+            if !background { self.requestShowBrowser?() }
+            self.newTab(request: req, background: background)
+            if !cookies.isEmpty { self.showToast("已带上 \(cookies.count / (Self.parentDomain(host) != nil ? 2 : 1)) 个 Cookie 打开") }
+        }
+    }
+
+    /// 取父域：www.a.example.com → a.example.com（供 Cookie 用）；只有两段或是 IP 时返回 nil
+    static func parentDomain(_ host: String) -> String? {
+        if host.contains(":") || Int(host.replacingOccurrences(of: ".", with: "")) != nil { return nil }
+        let parts = host.split(separator: ".")
+        guard parts.count >= 3 else { return nil }
+        return parts.dropFirst().joined(separator: ".")
     }
 
     func select(_ index: Int) {
