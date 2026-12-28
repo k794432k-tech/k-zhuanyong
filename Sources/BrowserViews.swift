@@ -80,17 +80,11 @@ struct TabCard: View {
                     .font(.caption.weight(.semibold))
                     .lineLimit(1)
                 Spacer(minLength: 0)
-                Button(action: onClose) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 11, weight: .bold))
-                        .frame(width: 24, height: 24)
-                }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("关闭标签页")
             }
             .foregroundColor(isCurrent ? .white : .primary)
             .padding(.leading, 8)
-            .padding(.vertical, 2)
+            .padding(.trailing, 30)   // 给右上角的关闭按钮留位置
+            .padding(.vertical, 6)
             .background(isCurrent ? Color.accentColor : (tab.isPrivate ? Color(.systemGray3) : Color(.secondarySystemBackground)))
 
             ZStack {
@@ -124,6 +118,19 @@ struct TabCard: View {
         .shadow(color: .black.opacity(0.08), radius: 4, y: 2)
         .contentShape(Rectangle())
         .onTapGesture(perform: onSelect)
+        // 右上角的关闭按钮：直接点就关掉这个标签
+        .overlay(alignment: .topTrailing) {
+            Button(action: onClose) {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 22))
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(isCurrent ? Color.accentColor : Color.primary, Color(.systemBackground))
+                    .padding(5)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("关闭标签页")
+        }
         .contextMenu {
             Button { UIPasteboard.general.string = tab.displayURL } label: { Label("复制网址", systemImage: "doc.on.doc") }
             Button(role: .destructive, action: onClose) { Label("关闭", systemImage: "xmark") }
