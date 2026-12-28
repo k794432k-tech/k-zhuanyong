@@ -1,5 +1,7 @@
 import Foundation
 import SwiftUI
+import UIKit
+import WebKit
 import UniformTypeIdentifiers
 import PacketImport
 
@@ -384,5 +386,72 @@ extension CaptureStore {
             }
         }
         return ImportSummary(title: total > 0 ? "导入了 \(total) 条数据包" : "没有导入", message: lines.joined(separator: "\n"))
+    }
+}
+
+// MARK: - 二进制抓取（显示图片等）
+
+enum BinaryFetch {
+    static func load(_ urlString: String, referer: String? = nil) async -> Data? {
+        guard let url = URL(string: urlString), ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
+        var req = URLRequest(url: url, timeoutInterval: 30)
+        req.setValue(NativeHTTP.userAgent, forHTTPHeaderField: "User-Agent")
+        if let referer { req.setValue(referer, forHTTPHeaderField: "Referer") }
+        let jar = await NativeHTTP.cookies(for: url, store: WKWebsiteDataStore.default().httpCookieStore)
+        if !jar.isEmpty {
+            for (k, v) in HTTPCookie.requestHeaderFields(with: jar) { req.setValue(v, forHTTPHeaderField: k) }
+        }
+        do {
+            let (d, _) = try await SSHManager.urlSession.data(for: req, delegate: TLSTrust.Delegate())
+            return d
+        } catch { return nil }
+    }
+}
+
+// MARK: - 抓包里的图片预览
+
+struct CaptureImageView: View {
+    let urlString: String
+    let base64Body: String?
+    var referer: String?
+    @State private var img: UIImage?
+    @State private var failed = false
+    @State private var bytes: Int = 0
+
+    var body: some View {
+        VStack(spacing: 6) {
+            if let img {
+                Image(uiImage: img)
+                    .resizable().scaledToFit()
+                    .frame(maxWidth: .infinity)
+                    .frame(maxHeight: 380)
+                    .background(checker)
+                    .cornerRadius(8)
+                Text("\(Int(img.size.width))×\(Int(img.size.height))" + (bytes > 0 ? "  ·  \(formatBytes(bytes))" : ""))
+                    .font(.caption2).foregroundColor(.secondary)
+            } else if failed {
+                Label("无法显示这张图片", systemImage: "photo").foregroundColor(.secondary).font(.footnote)
+            } else {
+                ProgressView().frame(maxWidth: .infinity).padding(.vertical, 20)
+            }
+        }
+        .task { await load() }
+    }
+
+    private var checker: some View {
+        Color(.secondarySystemBackground)
+    }
+
+    private func load() async {
+        if img != nil { return }
+        if let b = base64Body, let d = CaptureItem.bytes(b), let i = UIImage(data: d) {
+            await MainActor.run { img = i; bytes = d.count }
+            return
+        }
+        let data = await BinaryFetch.load(urlString, referer: referer)
+        await MainActor.run {
+            if let data, let i = UIImage(data: data) { img = i; bytes = data.count }
+            else { failed = true }
+        }
     }
 }

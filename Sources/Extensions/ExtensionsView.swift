@@ -79,6 +79,11 @@ struct ExtensionsView: View {
                             Button(role: .destructive) { withAnimation { store.removeFilter(f.id) } } label: { Label("删除", systemImage: "trash") }
                         }
                 }
+                if !store.blocked.isEmpty {
+                    NavigationLink { BlockedRulesView() } label: {
+                        Label("已屏蔽的请求（\(store.blocked.count)）", systemImage: "hand.raised")
+                    }
+                }
             } header: {
                 Text("广告拦截 / 过滤规则")
             } footer: {
@@ -266,5 +271,35 @@ struct ExtensionDetailView: View {
         }
         .navigationTitle(ext.name)
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+struct BlockedRulesView: View {
+    @ObservedObject var store = ExtensionStore.shared
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        List {
+            Section {
+                if store.blocked.isEmpty {
+                    Text("还没有屏蔽任何请求。在抓包列表里长按某条请求，或在详情里选「屏蔽这个地址 / 整个域名」。")
+                        .foregroundColor(.secondary)
+                }
+                ForEach(store.blocked) { r in
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(r.label).font(.footnote.monospaced()).lineLimit(2)
+                        Text(r.scope == "domain" ? "整个域名" : "按地址").font(.caption2).foregroundColor(.secondary)
+                    }
+                    .swipeActions {
+                        Button(role: .destructive) { withAnimation { store.unblock(r.id) } } label: { Label("取消屏蔽", systemImage: "trash") }
+                    }
+                }
+            } footer: {
+                Text("被屏蔽的请求以后加载网页时都不会再发出（用 iOS 内容拦截实现）。左滑可以取消屏蔽，改动刷新页面后生效。")
+            }
+        }
+        .navigationTitle("已屏蔽的请求")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
     }
 }

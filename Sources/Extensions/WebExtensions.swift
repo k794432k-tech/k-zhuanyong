@@ -34,6 +34,14 @@ struct InstalledExtension: Codable, Identifiable, Equatable {
     var kind: String { blockerJSON != nil && scripts.isEmpty ? "拦截规则" : "内容脚本" }
 }
 
+struct BlockedRule: Codable, Identifiable, Equatable {
+    var id: String
+    var label: String        // 显示用（网址或域名）
+    var urlFilter: String    // 内容拦截的 url-filter 正则
+    var scope: String        // "url" 或 "domain"
+    var addedAt: Date = Date()
+}
+
 struct FilterSubscription: Codable, Identifiable, Equatable {
     var id: String
     var title: String
@@ -53,6 +61,7 @@ final class ExtensionStore: ObservableObject {
 
     @Published private(set) var extensions: [InstalledExtension] = []
     @Published private(set) var filters: [FilterSubscription] = []
+    @Published private(set) var blocked: [BlockedRule] = []
     @Published var contentBlockingVersion = 0   // 规则变化时 +1，driver 刷新所有页面
 
     let fm = FileManager.default
@@ -73,13 +82,56 @@ final class ExtensionStore: ObservableObject {
               let box = try? JSONDecoder().decode(MetaBox.self, from: d) else { return }
         extensions = box.extensions
         filters = box.filters
+        blocked = box.blocked
     }
 
-    struct MetaBox: Codable { var extensions: [InstalledExtension] = []; var filters: [FilterSubscription] = [] }
+    struct MetaBox: Codable {
+        var extensions: [InstalledExtension] = []
+        var filters: [FilterSubscription] = []
+        var blocked: [BlockedRule] = []
+    }
 
     private func save() {
-        if let d = try? JSONEncoder().encode(MetaBox(extensions: extensions, filters: filters)) {
+        if let d = try? JSONEncoder().encode(MetaBox(extensions: extensions, filters: filters, blocked: blocked)) {
             try? d.write(to: metaURL)
+        }
+    }
+
+    // MARK: 屏蔽单个请求 / 域名
+
+    /// scope: "url" 按地址（忽略问号后的参数），"domain" 按整个域名
+    @discardableResult
+    func block(urlString: String, scope: String) -> BlockedRule? {
+        guard let url = URL(string: urlString), let host = url.host else { return nil }
+        var filter = "", label = ""
+        if scope == "domain" {
+            filter = FilterListConverter.toRegex("||\(host)^")
+            label = host
+        } else {
+            var comp = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            comp?.query = nil; comp?.fragment = nil
+            let clean = comp?.string ?? urlString
+            filter = FilterListConverter.toRegex("|" + clean)
+            label = clean
+        }
+        guard !filter.isEmpty else { return nil }
+        if blocked.contains(where: { $0.urlFilter == filter }) { return blocked.first { $0.urlFilter == filter } }
+        let rule = BlockedRule(id: "b" + String(UUID().uuidString.prefix(8)), label: label, urlFilter: filter, scope: scope)
+        blocked.insert(rule, at: 0)
+        save(); compileBlockers()
+        return rule
+    }
+
+    func unblock(_ id: String) {
+        blocked.removeAll { $0.id == id }
+        save(); compileBlockers()
+    }
+
+    func isBlocked(_ urlString: String) -> Bool {
+        guard let url = URL(string: urlString), let host = url.host else { return false }
+        return blocked.contains { r in
+            r.scope == "domain" ? (url.absoluteString.contains(host) && r.label == host)
+                                : (try? NSRegularExpression(pattern: r.urlFilter))?.firstMatch(in: urlString, range: NSRange(urlString.startIndex..., in: urlString)) != nil
         }
     }
 
@@ -181,6 +233,12 @@ final class ExtensionStore: ObservableObject {
             if let j = filterJSON(f.id), !j.isEmpty { jobs.append(("filter-" + f.id, j)) }
         }
         if let mal = Hardening.shared.malwareBlockerJSON { jobs.append(("security-malware", mal)) }
+        if !blocked.isEmpty {
+            let rules = blocked.map { ["trigger": ["url-filter": $0.urlFilter], "action": ["type": "block"]] as [String: Any] }
+            if let d = try? JSONSerialization.data(withJSONObject: rules), let j = String(data: d, encoding: .utf8) {
+                jobs.append(("blocked", j))
+            }
+        }
         ContentBlocking.shared.compile(jobs) { [weak self] in
             self?.contentBlockingVersion += 1
             self?.web?.refreshContentBlocking()

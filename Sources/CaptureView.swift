@@ -49,6 +49,7 @@ struct CaptureView: View {
     @State private var askMode = false
     @State private var summary: ImportSummary?
     @State private var newRequest = false
+    @State private var showBlocked = false
 
     var body: some View {
         NavigationView {
@@ -107,6 +108,9 @@ struct CaptureView: View {
         }
         .sheet(isPresented: $newRequest) {
             ReplayEditorView(capture: capture, source: nil)
+        }
+        .sheet(isPresented: $showBlocked) {
+            NavigationView { BlockedRulesView() }
         }
         .sheet(item: Binding(
             get: { shareURL.map { ShareFile(url: $0) } },
@@ -224,6 +228,11 @@ struct CaptureView: View {
                     Button { copy(item.url) } label: { Label("复制网址", systemImage: "link") }
                     Button { copy(capture.curl(item)) } label: { Label("复制为 cURL", systemImage: "terminal") }
                     if let b = item.resBody { Button { copy(b) } label: { Label("复制响应内容", systemImage: "doc.on.doc") } }
+                    if item.url.lowercased().hasPrefix("http") {
+                        Divider()
+                        Button(role: .destructive) { block(item, scope: "url") } label: { Label("屏蔽这个地址", systemImage: "hand.raised") }
+                        Button(role: .destructive) { block(item, scope: "domain") } label: { Label("屏蔽整个域名", systemImage: "hand.raised.fill") }
+                    }
                 }
             }
             .listStyle(.plain)
@@ -287,6 +296,9 @@ struct CaptureView: View {
                 Button { importing = true } label: { Label("导入数据包文件…", systemImage: "square.and.arrow.down") }
                 Button { importClipboard() } label: { Label("从剪贴板导入（HAR / cURL / 原始报文）", systemImage: "doc.on.clipboard") }
                 Button { newRequest = true } label: { Label("新建请求（手动发送）", systemImage: "paperplane") }
+                Button { showBlocked = true } label: {
+                    Label("已屏蔽的请求\(ExtensionStore.shared.blocked.isEmpty ? "" : "（\(ExtensionStore.shared.blocked.count)）")", systemImage: "hand.raised")
+                }
             }
             Section {
                 Button {
@@ -323,6 +335,18 @@ struct CaptureView: View {
         UIPasteboard.general.string = s
         withAnimation { toast = "已复制" }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { withAnimation { toast = nil } }
+    }
+
+    private func block(_ item: CaptureItem, scope: String) {
+        guard let r = ExtensionStore.shared.block(urlString: item.url, scope: scope) else {
+            flash("无法屏蔽这个地址"); return
+        }
+        flash("已屏蔽\(scope == "domain" ? "域名 " : "")\(r.label.count > 40 ? String(r.label.prefix(40)) + "…" : r.label)，刷新后生效")
+    }
+
+    private func flash(_ s: String) {
+        withAnimation { toast = s }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { withAnimation { toast = nil } }
     }
 }
 
@@ -522,9 +546,48 @@ struct CaptureDetailView: View {
 
     private var q: String { capture.query.trimmed }
 
+    private var isImage: Bool {
+        guard let it = capture.item(id) else { return false }
+        return it.type == .image || it.mime.hasPrefix("image/") ||
+            ["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "ico"].contains((URL(string: it.url)?.pathExtension ?? "").lowercased())
+    }
+
+    @ViewBuilder
+    private func responseSection(_ item: CaptureItem) -> some View {
+        if isImage && item.mime != "image/svg+xml" {
+            Section("响应内容（图片）") {
+                CaptureImageView(urlString: item.url, base64Body: item.resBody,
+                                 referer: item.reqHeaders.first { $0.name.lowercased() == "referer" }?.value)
+                    .listRowInsets(EdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 8))
+            }
+        } else if item.type == .media || item.url.lowercased().contains(".m3u8") || item.url.lowercased().contains(".mp4") {
+            Section("响应内容（媒体）") {
+                Button {
+                    if let u = URL(string: item.url) { playing = PlayableURL(url: u) }
+                } label: { Label("播放这个视频 / 音频", systemImage: "play.circle.fill") }
+            }
+        } else if let b = item.resBody, !b.isEmpty {
+            bodySection("响应内容", b)
+        } else if item.url.lowercased().hasPrefix("http"), item.type != .websocket, item.method != "WS" {
+            Section {
+                Button { loadBody() } label: {
+                    HStack {
+                        Label(loadingBody ? "正在加载…" : "加载响应内容", systemImage: "arrow.down.circle")
+                        if loadingBody { Spacer(); ProgressView() }
+                    }
+                }
+                .disabled(loadingBody)
+            } footer: {
+                Text("这条是浏览器直接加载的资源，内容没法在抓包时读到。点一下会带着登录 Cookie 重新请求一次来显示（图片会直接显示出来）。")
+            }
+        }
+    }
+
     @ViewBuilder
     private func content(_ item: CaptureItem) -> some View {
         List {
+            responseSection(item)
+
             Section("概要") {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("网址").font(.caption).foregroundColor(.secondary)
@@ -573,6 +636,17 @@ struct CaptureDetailView: View {
                 if item.type == .document || item.type == .image || item.type == .media {
                     Button { onOpenURL(item.url) } label: { Label("在 App 中打开", systemImage: "safari") }
                 }
+                if item.url.lowercased().hasPrefix("http") {
+                    Divider()
+                    Button(role: .destructive) {
+                        _ = ExtensionStore.shared.block(urlString: item.url, scope: "url")
+                        toast = "已屏蔽这个地址，刷新后不再加载"
+                    } label: { Label("屏蔽这个地址", systemImage: "hand.raised") }
+                    Button(role: .destructive) {
+                        _ = ExtensionStore.shared.block(urlString: item.url, scope: "domain")
+                        toast = "已屏蔽整个域名，刷新后不再加载"
+                    } label: { Label("屏蔽整个域名", systemImage: "hand.raised.fill") }
+                }
             }
 
             headerSection("请求头", item.reqHeaders)
@@ -582,24 +656,6 @@ struct CaptureDetailView: View {
             }
 
             headerSection("响应头", item.resHeaders)
-
-            if let b = item.resBody, !b.isEmpty {
-                bodySection("响应内容", b)
-            } else if item.url.lowercased().hasPrefix("http"), item.type != .websocket, item.method != "WS" {
-                Section {
-                    Button {
-                        loadBody()
-                    } label: {
-                        HStack {
-                            Label(loadingBody ? "正在加载…" : "加载响应内容", systemImage: "arrow.down.circle")
-                            if loadingBody { Spacer(); ProgressView() }
-                        }
-                    }
-                    .disabled(loadingBody)
-                } footer: {
-                    Text("这条是浏览器直接加载的资源（图片、脚本、样式、页面等），内容没法在抓包时读到。点一下会带着登录 Cookie 重新请求一次来显示内容（可能和当时的不完全一样）。")
-                }
-            }
 
             if !item.ws.isEmpty {
                 Section("WebSocket 消息（\(item.ws.count)）") {
