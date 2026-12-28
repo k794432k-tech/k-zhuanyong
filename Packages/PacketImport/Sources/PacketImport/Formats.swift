@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationXML)
+import FoundationXML
+#endif
 
 // MARK: - HAR（Chrome / Safari / Firefox 开发者工具、Charles、Proxyman、Fiddler、HTTP Catcher、Stream 等都能导出）
 
