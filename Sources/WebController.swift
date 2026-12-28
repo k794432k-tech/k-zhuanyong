@@ -28,6 +28,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     let store: ConfigStore
     let translator = PageTranslator()
     let capture = CaptureStore()
+    private let extScheme = ExtensionSchemeHandler()
     /// 请求把所有弹出的面板（抓包、设置等）关掉，回到浏览器。由 ContentView 设置
     var requestShowBrowser: (() -> Void)?
     let scripts = ScriptStore()
@@ -103,6 +104,9 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
         MainActor.assumeIsolated {
             SSHManager.shared.web = self
             SSHManager.shared.applyBrowserProxy()
+            ExtensionStore.shared.web = self
+            Hardening.shared.web = self
+            ExtensionStore.shared.compileBlockers()
         }
         tabs = [makeTab(isPrivate: false)]
         bindCurrent()
@@ -143,6 +147,13 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
         ucc.add(WeakScriptHandler(self), name: "ev")
         ucc.add(WeakScriptHandler(self), name: "evcap")
         ucc.add(WeakScriptHandler(self), name: "evgm")
+        ucc.add(WeakScriptHandler(self), name: "evext")
+        // 扩展资源 kzext://
+        config.setURLSchemeHandler(extScheme, forURLScheme: ExtensionSchemeHandler.scheme)
+        // 安全防护开关
+        MainActor.assumeIsolated { Hardening.shared.configure(config.preferences) }
+        // 内容拦截规则（广告/恶意域名/扩展规则）
+        MainActor.assumeIsolated { ContentBlocking.shared.apply(to: ucc) }
 
         let wv = WKWebView(frame: .zero, configuration: config)
         wv.allowsBackForwardNavigationGestures = true
@@ -485,12 +496,35 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
         ucc.addUserScript(WKUserScript(source: CaptureJS.config(on: capture.recording),
                                        injectionTime: .atDocumentStart, forMainFrameOnly: false))
         ucc.addUserScript(WKUserScript(source: CaptureJS.core, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        // 安全防护：最先注入，禁用漏洞利用常用能力
+        if let hard = Hardening.shared.injectedJS {
+            ucc.addUserScript(WKUserScript(source: hard, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        }
+        // 谷歌扩展的内容脚本
+        for (ext, sc) in ExtensionStore.shared.enabledScripts {
+            let time: WKUserScriptInjectionTime = sc.runAt == "document_start" ? .atDocumentStart : .atDocumentEnd
+            ucc.addUserScript(WKUserScript(source: ExtensionRuntime.wrapper(ext: ext, script: sc),
+                                           injectionTime: time, forMainFrameOnly: !sc.allFrames))
+        }
         // 用户脚本（每个脚本自己检查网址是否匹配）
         for sc in scripts.scripts where sc.enabled {
             let time: WKUserScriptInjectionTime = sc.runAt == .start ? .atDocumentStart : .atDocumentEnd
             ucc.addUserScript(WKUserScript(source: scripts.wrapperSource(sc), injectionTime: time,
                                            forMainFrameOnly: !sc.allFrames))
         }
+    }
+
+    /// 扩展/防护开关变化后，所有标签页重新注入脚本（刷新页面后生效）
+    func reinstallExtensionScripts() {
+        for t in tabs {
+            if let u = t.webView.url { installScripts(for: u, in: t.webView) }
+            else { installScripts(for: nil, in: t.webView) }
+        }
+    }
+
+    /// 内容拦截规则编译完成后，重新套到所有标签页
+    func refreshContentBlocking() {
+        for t in tabs { ContentBlocking.shared.apply(to: t.webView.configuration.userContentController) }
     }
 
     // MARK: - 运行 JS
@@ -728,6 +762,12 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
             if let dict = message.body as? [String: Any] {
                 capture.handle(dict, isMainFrame: message.frameInfo.isMainFrame)
             }
+            return
+        }
+        if message.name == "evext" {
+            guard let d = message.body as? [String: Any], d["op"] as? String == "set",
+                  let id = d["id"] as? String, let key = d["key"] as? String else { return }
+            ExtensionRuntime.setStorage(id, key: key, json: d["value"] as? String)
             return
         }
         guard let dict = message.body as? [String: Any], let type = dict["type"] as? String else { return }

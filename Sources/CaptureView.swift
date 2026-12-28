@@ -1,4 +1,5 @@
 import PacketImport
+import WebKit
 import SwiftUI
 import UIKit
 
@@ -436,7 +437,25 @@ struct CaptureDetailView: View {
     @State private var fullText: FullText?
     @State private var playing: PlayableURL?
     @State private var replaying = false
+    @State private var loadingBody = false
     @State private var tlsRetry: CaptureItem?
+
+    private func loadBody() {
+        guard let item = capture.item(id) else { return }
+        loadingBody = true
+        let headers = Dictionary(item.reqHeaders.map { ($0.name, $0.value) }, uniquingKeysWith: { a, _ in a })
+            .filter { !["host", "cookie", "content-length", "accept-encoding", "connection"].contains($0.key.lowercased()) }
+        Task {
+            let r = await NativeHTTP.request(item.url, method: item.method == "WS" ? "GET" : item.method,
+                                             headers: headers, timeout: 30,
+                                             cookieStore: WKWebsiteDataStore.default().httpCookieStore,
+                                             referer: item.reqHeaders.first { $0.name.lowercased() == "referer" }?.value)
+            await MainActor.run {
+                capture.fillBody(id, response: r)
+                loadingBody = false
+            }
+        }
+    }
     @State private var editing: CaptureItem?
 
     var body: some View {
@@ -566,6 +585,20 @@ struct CaptureDetailView: View {
 
             if let b = item.resBody, !b.isEmpty {
                 bodySection("响应内容", b)
+            } else if item.url.lowercased().hasPrefix("http"), item.type != .websocket, item.method != "WS" {
+                Section {
+                    Button {
+                        loadBody()
+                    } label: {
+                        HStack {
+                            Label(loadingBody ? "正在加载…" : "加载响应内容", systemImage: "arrow.down.circle")
+                            if loadingBody { Spacer(); ProgressView() }
+                        }
+                    }
+                    .disabled(loadingBody)
+                } footer: {
+                    Text("这条是浏览器直接加载的资源（图片、脚本、样式、页面等），内容没法在抓包时读到。点一下会带着登录 Cookie 重新请求一次来显示内容（可能和当时的不完全一样）。")
+                }
             }
 
             if !item.ws.isEmpty {

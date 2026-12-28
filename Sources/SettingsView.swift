@@ -5,6 +5,8 @@ struct SettingsView: View {
     @ObservedObject var store: ConfigStore
     @ObservedObject var web: WebController
     @ObservedObject private var ssh = SSHManager.shared
+    @ObservedObject private var ext = ExtensionStore.shared
+    @ObservedObject private var hard = Hardening.shared
     @State private var ignoreCerts = TLSTrust.allowAll
     @State private var certExceptions = TLSTrust.exceptions
     @Environment(\.dismiss) private var dismiss
@@ -45,6 +47,26 @@ struct SettingsView: View {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { onOpenScripts() }
                     } label: {
                         Label("用户脚本 / JS 控制台", systemImage: "curlybraces")
+                    }
+                    NavigationLink {
+                        ExtensionsView()
+                    } label: {
+                        HStack {
+                            Label("扩展与拦截（谷歌插件）", systemImage: "puzzlepiece.extension")
+                            Spacer()
+                            if !ext.extensions.isEmpty || !ext.filters.isEmpty {
+                                Text("\(ext.extensions.count + ext.filters.count) 项").font(.caption).foregroundColor(.secondary)
+                            }
+                        }
+                    }
+                    NavigationLink {
+                        SecurityView()
+                    } label: {
+                        HStack {
+                            Label("安全防护", systemImage: "lock.shield")
+                            Spacer()
+                            if hard.lockdown { Text("已开启").font(.caption).foregroundColor(.green) }
+                        }
                     }
                     NavigationLink {
                         SSHListView()

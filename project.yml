@@ -8,6 +8,8 @@ packages:
     path: Packages/SSHCore
   PacketImport:
     path: Packages/PacketImport
+  ExtensionImport:
+    path: Packages/ExtensionImport
   SwiftTerm:
     url: https://github.com/migueldeicaza/SwiftTerm
     exactVersion: 1.21.0
@@ -20,13 +22,14 @@ targets:
       - package: SSHCore
       - package: SwiftTerm
       - package: PacketImport
+      - package: ExtensionImport
     info:
       path: Sources/Info.plist
       properties:
         CFBundleDisplayName: K专用
         CFBundleName: K专用
-        CFBundleShortVersionString: "2.8"
-        CFBundleVersion: "20"
+        CFBundleShortVersionString: "2.9"
+        CFBundleVersion: "21"
         UILaunchScreen: {}
         UIBackgroundModes: [audio]
         UIFileSharingEnabled: true
@@ -85,8 +88,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.example.elementviewer
-        MARKETING_VERSION: "2.8"
-        CURRENT_PROJECT_VERSION: "20"
+        MARKETING_VERSION: "2.9"
+        CURRENT_PROJECT_VERSION: "21"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

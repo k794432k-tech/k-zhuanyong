@@ -207,6 +207,12 @@ struct ScriptsView: View {
             Button { UIPasteboard.general.string = sc.code } label: { Label("复制代码", systemImage: "doc.on.doc") }
             Button(role: .destructive) { scripts.delete(sc.id) } label: { Label("删除", systemImage: "trash") }
         }
+        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            Button(role: .destructive) {
+                withAnimation { scripts.delete(sc.id) }
+            } label: { Label("删除", systemImage: "trash") }
+            Button { editing = sc } label: { Label("编辑", systemImage: "pencil") }.tint(.blue)
+        }
     }
 
     private var addMenu: some View {

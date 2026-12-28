@@ -362,6 +362,20 @@ final class CaptureStore: ObservableObject {
         scheduleFlush()
     }
 
+    /// 按需加载响应内容（重新请求一次，带上登录 Cookie）后填进去
+    func fillBody(_ id: String, response r: NativeResponse) {
+        update(id) { item in
+            if item.status == 0 { item.status = r.status; item.statusText = r.statusText }
+            if item.resHeaders.isEmpty {
+                item.resHeaders = r.headers.map { HeaderField(name: $0.key, value: $0.value) }.sorted { $0.name < $1.name }
+            }
+            if item.mime.isEmpty { item.mime = (r.headers["content-type"] ?? "").split(separator: ";").first.map { String($0).trimmingCharacters(in: .whitespaces) } ?? "" }
+            item.resBody = r.error != nil ? "[加载失败：\(r.error!)]" : (r.text.isEmpty ? "[响应没有内容或不是文本]" : r.text)
+            item.note = [item.note, "内容为事后重新请求获取"].compactMap { $0 }.joined(separator: "；")
+        }
+        items = buffer
+    }
+
     /// 合并刷新，避免每个请求都刷新界面
     private func scheduleFlush() {
         guard !flushPending else { return }

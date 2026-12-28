@@ -25,6 +25,10 @@
   - **重放**：详情里「重放」原样再发一次请求，或「编辑后重放」改方法、网址、请求头、请求体后发送（可选是否跟随跳转），结果加到列表里；⋯ →「新建请求」可手动构造请求。浏览器走 SSH 隧道时重放也走隧道。
 - **AI 助手**：设置 → 工具 → AI 助手。可以读取网页源码/文字、查找元素、运行 JS、点击和填写、打开网址、抓取其他网址源码（带登录 Cookie）、管理用户脚本、设置显示/隐藏元素、开关抓包并分析请求。使用 OpenAI 兼容接口，内置 DeepSeek、通义千问、Kimi、智谱、OpenAI、Claude 预设，需要自己填 API Key（保存在钥匙串）。
 - **用户脚本（类似篡改猴）**：设置 → 工具 → 用户脚本。支持 ==UserScript== 头、@match/@include/@exclude、@run-at、@noframes，GM_addStyle、GM_getValue/GM_setValue/GM_deleteValue/GM_listValues、GM_xmlhttpRequest（原生请求，可跨域，带登录 Cookie）、GM_setClipboard、GM_notification、GM_openInTab、GM_addElement、GM.* Promise 接口。一个脚本可以选多个网站；脚本列表按网站分组折叠显示（当前网站默认展开），编辑脚本时在「网站」页添加/删除网站，会自动写回 @match。可新建、粘贴、从网址导入 .user.js、在当前页立即运行测试。
+- **扩展与拦截（谷歌插件）**：设置 → 工具 → 扩展与拦截。
+  - **内容脚本类扩展**：从 .crx/.zip 文件安装，或粘贴 Chrome 商店链接/ID 让 App 自己下载 .crx。会解析 manifest，把 content_scripts 转成脚本在匹配的网站上运行，带一套 `chrome.*` 垫片（runtime.getURL、storage.local/sync（跨网站持久化）、i18n.getMessage、tabs 等常用接口），扩展资源通过 `kzext://` 提供。暗色模式、页面美化、去广告元素、脚本注入这类扩展可用。**带弹窗 / 后台 service worker / 密码管理器那种 WebKit 内核跑不了，装进来时会列出忽略了哪些部分。**
+  - **广告拦截 / 过滤规则**：订阅规则网址（EasyList、EasyList China、AdGuard Base 等）或粘贴规则，支持 AdBlock Plus / uBlock 语法（`||域名^`、`##元素隐藏`、`$script,image,third-party,domain=`、`@@` 例外），用 iOS 系统的内容拦截（WKContentRuleList）实现，对所有网页生效。扩展自带的静态 declarative_net_request 规则也会转成拦截规则。
+- **安全防护**：设置 → 工具 → 安全防护。不是修补 WebKit 漏洞（内核漏洞只有升级 iOS 才能真正修），而是「强化模式」：在网页里禁用漏洞利用链常用的能力（WebAssembly、SharedArrayBuffer、Atomics、WebGL/WebGPU、OffscreenCanvas，并给计时器加抖动削弱时间侧信道），拦截已知恶意/挂马/漏洞工具包/网页挖矿域名，打开系统的欺诈网站警告。
 - **SSH 隧道**：设置 → 工具 → SSH 隧道。每个连接就是一条完整的 `ssh` 命令（开头的 ssh 可写可不写），和电脑上写法一样：
   - `-L [地址:]端口:主机:端口` 本地转发、`-R [地址:]端口:主机:端口` 远程转发、`-R 端口` 服务器上开 SOCKS5（从手机出网）、`-D [地址:]端口` 本地 SOCKS5 代理（也支持 SOCKS4/4a 和 HTTP CONNECT）、`-J 用户@跳板[:端口][,下一个]` 多级跳板、`-p` `-l` `-i` `-N` `-t` `-T` `-g` `-o 选项=值`、`ssh://用户@主机:端口`，可写多个转发。
   - **SSH 配置**：和 `~/.ssh/config` 一样写 Host 块（HostName、User、Port、IdentityFile、LocalForward、RemoteForward、DynamicForward、ProxyJump、ServerAliveInterval、StrictHostKeyChecking…），命令里直接用别名。
