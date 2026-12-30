@@ -80,6 +80,18 @@ enum BrowserPrefs {
         set { UserDefaults.standard.set(newValue, forKey: "ev.blankNewTab") }
     }
 
+    /// 所有点击的链接都在新标签页打开
+    static var openAllInNewTab: Bool {
+        get { UserDefaults.standard.bool(forKey: "ev.openAllNewTab") }
+        set { UserDefaults.standard.set(newValue, forKey: "ev.openAllNewTab") }
+    }
+
+    /// 用内置网页播放器（不走系统 AVKit）
+    static var webPlayer: Bool {
+        get { UserDefaults.standard.object(forKey: "ev.webPlayer") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "ev.webPlayer") }
+    }
+
     static let desktopUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
 }
 
@@ -98,7 +110,7 @@ final class HistoryStore: ObservableObject {
     @Published private(set) var entries: [HistoryEntry] = []   // 最新的在最前面
     private let fileURL: URL
     private var saveWork: DispatchWorkItem?
-    private let maxEntries = 10000
+    private let maxEntries = 100000
 
     init() {
         let dir = (try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,

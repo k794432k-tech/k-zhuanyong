@@ -35,6 +35,7 @@ struct ContentView: View {
     @State private var showCapture = false
     @State private var showAI = false
     @State private var showScripts = false
+    @State private var showSniffer = false
     @State private var showShare = false
     @State private var showElementTools = false
     @State private var showBookmarks = false
@@ -136,6 +137,9 @@ struct ContentView: View {
         }
         .sheet(isPresented: $showAI) {
             AIView(agent: web.ai)
+        }
+        .sheet(isPresented: $showSniffer) {
+            SnifferView(web: web)
         }
         .sheet(isPresented: $showScripts) {
             ScriptsView(scripts: web.scripts, web: web)
@@ -372,6 +376,7 @@ struct ContentView: View {
                         web.showToast("已复制网址")
                     } label: { Label("复制网址", systemImage: "doc.on.doc") }
                     Button { web.findInPage() } label: { Label("页内查找", systemImage: "doc.text.magnifyingglass") }
+                    Button { showSniffer = true } label: { Label("嗅探媒体（图片 / 视频）", systemImage: "wand.and.stars.inverse") }
                     Button { web.toggleDesktop() } label: {
                         Label(web.currentTab.desktop ? "请求移动版网站" : "请求桌面版网站",
                               systemImage: web.currentTab.desktop ? "iphone" : "desktopcomputer")

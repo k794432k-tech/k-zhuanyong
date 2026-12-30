@@ -148,7 +148,7 @@ struct ExtractView: View {
             }
         }
         .fullScreenCover(item: $playing) { p in
-            PlayerScreen(url: p.url, referer: referer)
+            PlayerContainer(url: p.url, referer: referer)
         }
     }
 

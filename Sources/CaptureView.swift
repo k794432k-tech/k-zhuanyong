@@ -505,7 +505,7 @@ struct CaptureDetailView: View {
             FullTextView(title: f.title, text: f.text, query: capture.query.trimmed)
         }
         .fullScreenCover(item: $playing) { p in
-            PlayerScreen(url: p.url, referer: nil)
+            PlayerContainer(url: p.url, referer: nil)
         }
         .sheet(item: $editing) { it in
             ReplayEditorView(capture: capture, source: it)

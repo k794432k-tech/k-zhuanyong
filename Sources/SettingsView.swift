@@ -18,6 +18,8 @@ struct SettingsView: View {
     @State private var lockEnabled = TimePasscode.enabled
     @State private var engine = BrowserPrefs.searchEngine
     @State private var blankNewTab = BrowserPrefs.blankLinksInNewTab
+    @State private var openAllNewTab = BrowserPrefs.openAllInNewTab
+    @State private var webPlayer = BrowserPrefs.webPlayer
     @State private var confirmClearData = false
     var onOpenCapture: () -> Void = {}
     var onOpenAI: () -> Void = {}
@@ -184,6 +186,19 @@ struct SettingsView: View {
                     .onChange(of: engine) { BrowserPrefs.searchEngine = $0 }
                     Toggle("网页要求新窗口时打开新标签页", isOn: $blankNewTab)
                         .onChange(of: blankNewTab) { BrowserPrefs.blankLinksInNewTab = $0 }
+                    Toggle("所有页面都在新标签页打开", isOn: $openAllNewTab)
+                        .onChange(of: openAllNewTab) { BrowserPrefs.openAllInNewTab = $0 }
+                    Toggle("用内置播放器（不使用系统播放器）", isOn: $webPlayer)
+                        .onChange(of: webPlayer) { BrowserPrefs.webPlayer = $0 }
+                    NavigationLink {
+                        HistoryView(history: web.history, web: web)
+                    } label: {
+                        HStack {
+                            Text("历史记录")
+                            Spacer()
+                            Text("\(web.history.entries.count)").foregroundColor(.secondary)
+                        }
+                    }
                     Toggle("忽略所有 HTTPS 证书错误", isOn: $ignoreCerts)
                         .onChange(of: ignoreCerts) { TLSTrust.allowAll = $0 }
                     if !certExceptions.isEmpty {

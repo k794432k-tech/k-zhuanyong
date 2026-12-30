@@ -463,6 +463,45 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
         }
     }
 
+    /// 嗅探当前页面里的所有图片/视频/音频（扫 DOM + 合并抓包到的媒体请求）
+    func sniffMedia(_ completion: @escaping ([SniffedMedia]) -> Void) {
+        webView.evaluateJavaScript(SnifferJS.scan) { [weak self] res, _ in
+            var list: [SniffedMedia] = []
+            var seen = Set<String>()
+            func add(_ url: String, _ kind: String, from: String, w: Int = 0, h: Int = 0, note: String = "") {
+                let u = url.trimmingCharacters(in: .whitespaces)
+                guard u.count > 4, !u.hasPrefix("data:"), seen.insert(kind + "|" + u).inserted else { return }
+                list.append(SniffedMedia(url: u, kind: kind, from: from, width: w, height: h, note: note))
+            }
+            if let s = res as? String, let d = s.data(using: .utf8),
+               let arr = try? JSONSerialization.jsonObject(with: d) as? [[String: Any]] {
+                for o in arr {
+                    let url = o["url"] as? String ?? ""
+                    let kind = o["kind"] as? String ?? "image"
+                    add(url, kind, from: "页面",
+                        w: (o["w"] as? NSNumber)?.intValue ?? 0, h: (o["h"] as? NSNumber)?.intValue ?? 0,
+                        note: (url.hasPrefix("blob:") ? "blob 为页面内部地址，无法直接下载；真正的源通常在下面「来自网络」里" : ""))
+                }
+            }
+            // 合并抓包里的媒体请求（m3u8/mp4/图片等，blob 视频的真正来源一般在这里）
+            if let self {
+                for it in self.capture.items where it.url.hasPrefix("http") {
+                    let low = it.url.lowercased()
+                    let isVideo = it.type == .media || low.contains(".m3u8") || low.contains(".mp4") || low.contains(".m4s")
+                        || low.contains(".ts") || low.contains(".flv") || low.contains(".webm")
+                    let isAudio = low.contains(".mp3") || low.contains(".m4a") || low.contains(".aac") || low.contains(".wav") || low.contains(".ogg")
+                    let isImage = it.type == .image
+                    if isVideo { add(it.url, "video", from: "网络") }
+                    else if isAudio { add(it.url, "audio", from: "网络") }
+                    else if isImage { add(it.url, "image", from: "网络") }
+                }
+            }
+            // m3u8/mp4 排前面，其次视频、图片
+            list.sort { a, b in a.rank != b.rank ? a.rank < b.rank : a.from > b.from }
+            DispatchQueue.main.async { completion(list) }
+        }
+    }
+
     func downloadURL(_ u: URL) {
         webView.startDownload(using: URLRequest(url: u)) { [weak self] d in
             self?.downloads.attach(d)
@@ -818,6 +857,14 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
                 return
             }
             let isMain = navigationAction.targetFrame?.isMainFrame ?? true
+            // 所有点击的链接都在新标签页打开
+            if BrowserPrefs.openAllInNewTab, webView === self.webView, isMain,
+               navigationAction.navigationType == .linkActivated,
+               ["http", "https"].contains(scheme), url.absoluteString != webView.url?.absoluteString {
+                decisionHandler(.cancel, preferences)
+                _ = newTab(url: url.absoluteString, background: false)
+                return
+            }
             if isMain {
                 installScripts(for: url, in: webView)
                 if webView === self.webView, capture.clearOnNavigate && navigationAction.navigationType != .other { capture.clear() }

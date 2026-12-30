@@ -404,31 +404,7 @@ struct StartPageView: View {
                     }
                 }
 
-                let recent = uniqueRecent
-                if !recent.isEmpty && !web.currentTab.isPrivate {
-                    Text("最近访问").font(.title3.weight(.bold))
-                    VStack(spacing: 0) {
-                        ForEach(recent) { e in
-                            Button { web.load(e.url) } label: {
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(e.title.isEmpty ? e.host : e.title).foregroundColor(.primary).lineLimit(1)
-                                        Text(e.host).font(.caption).foregroundColor(.secondary).lineLimit(1)
-                                    }
-                                    Spacer()
-                                }
-                                .padding(.vertical, 9)
-                                .padding(.horizontal, 12)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            Divider().padding(.leading, 12)
-                        }
-                    }
-                    .background(RoundedRectangle(cornerRadius: 12).fill(Color(.secondarySystemBackground)))
-                }
-
-                if bookmarks.bookmarks.isEmpty && (recent.isEmpty || web.currentTab.isPrivate) {
+                if bookmarks.bookmarks.isEmpty {
                     VStack(spacing: 10) {
                         Image(systemName: "globe").font(.system(size: 40)).foregroundColor(.secondary)
                         Text("在上面的地址栏输入网址或搜索").foregroundColor(.secondary)
@@ -440,16 +416,6 @@ struct StartPageView: View {
             .padding(16)
         }
         .background(Color(.systemBackground))
-    }
-
-    private var uniqueRecent: [HistoryEntry] {
-        var seen = Set<String>()
-        var out: [HistoryEntry] = []
-        for e in history.entries where seen.insert(e.host).inserted {
-            out.append(e)
-            if out.count >= 8 { break }
-        }
-        return out
     }
 
     private func tile(title: String, host: String) -> some View {
