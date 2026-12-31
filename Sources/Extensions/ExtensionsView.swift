@@ -47,6 +47,7 @@ struct ExtensionsView: View {
     var body: some View {
         List {
             Section {
+                NavigationLink { MarketView() } label: { Label("插件市场（精选推荐）", systemImage: "bag") }
                 Button { importing = true } label: { Label("从 .crx / .zip 文件安装", systemImage: "square.and.arrow.down") }
                 Button { storeInput = UIPasteboard.general.string ?? ""; showStore = true } label: {
                     Label("从 Chrome 商店链接 / ID 安装", systemImage: "globe")
@@ -301,5 +302,110 @@ struct BlockedRulesView: View {
         .navigationTitle("已屏蔽的请求")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+    }
+}
+
+// MARK: - 插件市场（精选）
+
+struct MarketItem: Identifiable {
+    let id = UUID()
+    let name: String
+    let desc: String
+    let kind: String      // "filter" 或 "ext"
+    let payload: String   // filter: 规则网址；ext: Chrome 商店 ID
+    var note: String = ""
+}
+
+enum Market {
+    static let filters: [MarketItem] = [
+        MarketItem(name: "EasyList", desc: "最常用的国际广告过滤规则，拦截绝大多数网页广告", kind: "filter", payload: "https://easylist.to/easylist/easylist.txt"),
+        MarketItem(name: "EasyList China", desc: "中文网站广告规则，配合 EasyList 一起用", kind: "filter", payload: "https://easylist-downloads.adblockplus.org/easylistchina.txt"),
+        MarketItem(name: "EasyPrivacy", desc: "拦截跟踪、统计、埋点脚本", kind: "filter", payload: "https://easylist.to/easylist/easyprivacy.txt"),
+        MarketItem(name: "AdGuard 中文规则", desc: "AdGuard 的中文广告过滤", kind: "filter", payload: "https://filters.adtidy.org/extension/ublock/filters/224.txt"),
+        MarketItem(name: "AdGuard 基础规则", desc: "AdGuard 通用广告过滤（替代 EasyList）", kind: "filter", payload: "https://filters.adtidy.org/extension/ublock/filters/2.txt"),
+        MarketItem(name: "Fanboy 烦扰元素", desc: "拦截 Cookie 提示、订阅弹窗、社交按钮等烦人元素", kind: "filter", payload: "https://easylist.to/easylist/fanboy-annoyance.txt"),
+        MarketItem(name: "Peter Lowe 广告/跟踪", desc: "广告和跟踪服务器域名列表", kind: "filter", payload: "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=adblockplus&showintro=0&mimetype=plaintext"),
+        MarketItem(name: "CJX's Annoyance", desc: "中文网站去烦扰补充规则", kind: "filter", payload: "https://raw.githubusercontent.com/cjx82630/cjxlist/master/cjx-annoyance.txt"),
+    ]
+    static let extensions: [MarketItem] = [
+        MarketItem(name: "Dark Reader", desc: "给所有网站加暗色模式。内容脚本类，装进来基本可用", kind: "ext", payload: "eimadpbcbfnmbkopoojfekhnkhdbieeh"),
+        MarketItem(name: "Stylus", desc: "给网站套用户自定义 CSS 样式", kind: "ext", payload: "clngdbkpkpeebahjckkjfobafhncgmne", note: "依赖后台存储，可能部分可用"),
+    ]
+}
+
+struct MarketView: View {
+    @ObservedObject var store = ExtensionStore.shared
+    @State private var busy = ""
+    @State private var message: ImportSummary?
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(Market.filters) { item in marketRow(item) }
+            } header: {
+                Text("广告拦截 / 过滤规则（推荐，稳定可用）")
+            } footer: {
+                Text("点一下就下载并启用。建议组合：EasyList + EasyList China（或 AdGuard 中文）+ EasyPrivacy。")
+            }
+            Section {
+                ForEach(Market.extensions) { item in marketRow(item) }
+            } header: {
+                Text("内容脚本类扩展")
+            } footer: {
+                Text("从 Chrome 商店下载 .crx 安装。只有「内容脚本」部分能在本 App 里跑，带后台/弹窗的功能用不了。")
+            }
+        }
+        .navigationTitle("插件市场")
+        .navigationBarTitleDisplayMode(.inline)
+        .alert(item: $message) { m in Alert(title: Text(m.title), message: Text(m.message), dismissButton: .default(Text("好"))) }
+    }
+
+    @ViewBuilder
+    private func marketRow(_ item: MarketItem) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: item.kind == "filter" ? "shield.lefthalf.filled" : "puzzlepiece.extension")
+                .foregroundColor(item.kind == "filter" ? .green : .blue).frame(width: 26)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.name).font(.subheadline.weight(.semibold))
+                Text(item.desc).font(.caption).foregroundColor(.secondary).lineLimit(2)
+                if !item.note.isEmpty { Text(item.note).font(.caption2).foregroundColor(.orange) }
+            }
+            Spacer(minLength: 4)
+            if busy == item.id.uuidString {
+                ProgressView()
+            } else {
+                Button("安装") { install(item) }.buttonStyle(.borderedProminent).controlSize(.small)
+            }
+        }
+    }
+
+    private func install(_ item: MarketItem) {
+        busy = item.id.uuidString
+        Task {
+            if item.kind == "filter" {
+                let (data, err) = await ExtDownloader.data(item.payload)
+                await MainActor.run {
+                    busy = ""
+                    guard let data, let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else {
+                        message = ImportSummary(title: "下载失败", message: err ?? "无法下载规则"); return
+                    }
+                    let sub = store.addFilter(title: item.name, text: text, source: item.payload)
+                    message = ImportSummary(title: "已启用 \(item.name)", message: "\(sub.ruleCount) 条规则" + (sub.skipped > 0 ? "，\(sub.skipped) 条不支持" : ""))
+                }
+            } else {
+                guard let crx = ExtDownloader.crxURL(fromStoreInput: item.payload) else { await MainActor.run { busy = "" }; return }
+                let (data, err) = await ExtDownloader.data(crx)
+                await MainActor.run {
+                    busy = ""
+                    guard let data else { message = ImportSummary(title: "下载失败", message: err ?? "无法下载 .crx"); return }
+                    do {
+                        let ext = try store.install(crxOrZip: data, source: "插件市场")
+                        message = ImportSummary(title: "已安装 \(ext.name)", message: (["v\(ext.version)"] + ext.warnings).joined(separator: "\n"))
+                    } catch {
+                        message = ImportSummary(title: "安装失败", message: error.localizedDescription)
+                    }
+                }
+            }
+        }
     }
 }

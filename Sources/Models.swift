@@ -136,17 +136,27 @@ final class ConfigStore: ObservableObject {
         let current = ConfigStore.normalizedURLString(url.absoluteString)
         let host = ConfigStore.normalizedHost(url.host)
 
+        let full = url.absoluteString
         var best: (index: Int, score: Int)?
         for (i, c) in configs.enumerated() {
-            let cu = ConfigStore.normalizedURLString(c.url)
-            guard !cu.isEmpty else { continue }
+            let raw = c.url.trimmed
+            guard !raw.isEmpty else { continue }
             var score = -1
-            if current.hasPrefix(cu) {
-                score = 1000 + cu.count
-            } else if c.matchWholeSite,
-                      let ch = URL(string: ConfigStore.fixURL(c.url))?.host,
-                      ConfigStore.normalizedHost(ch) == host {
-                score = 1
+            if let rx = ConfigStore.patternRegex(raw) {
+                // 通配符 * 或 /正则/：直接拿完整网址去匹配，优先级最高
+                if rx.firstMatch(in: full, range: NSRange(full.startIndex..., in: full)) != nil {
+                    score = 2000 + raw.count
+                }
+            } else {
+                let cu = ConfigStore.normalizedURLString(c.url)
+                guard !cu.isEmpty else { continue }
+                if current.hasPrefix(cu) {
+                    score = 1000 + cu.count
+                } else if c.matchWholeSite,
+                          let ch = URL(string: ConfigStore.fixURL(c.url))?.host,
+                          ConfigStore.normalizedHost(ch) == host {
+                    score = 1
+                }
             }
             if score >= 0, score > (best?.score ?? -1) {
                 best = (i, score)
@@ -157,6 +167,26 @@ final class ConfigStore: ObservableObject {
 
     func config(for url: URL) -> SiteConfig? {
         configIndex(for: url).map { configs[$0] }
+    }
+
+    /// 如果配置的 url 是通配符（含 *）或 /正则/ 形式，返回对应的正则；否则返回 nil（按普通网址前缀匹配）
+    static func patternRegex(_ raw: String) -> NSRegularExpression? {
+        let s = raw.trimmed
+        // /正则/
+        if s.count > 2, s.hasPrefix("/"), s.hasSuffix("/") {
+            return try? NSRegularExpression(pattern: String(s.dropFirst().dropLast()), options: [.caseInsensitive])
+        }
+        // 含有通配符 *
+        if s.contains("*") {
+            var out = "^"
+            for ch in s {
+                if ch == "*" { out += ".*" }
+                else if "\\^$.|?+()[]{}".contains(ch) { out += "\\" + String(ch) }
+                else { out.append(ch) }
+            }
+            return try? NSRegularExpression(pattern: out, options: [.caseInsensitive])
+        }
+        return nil
     }
 
     /// 在当前网址的配置中添加选择器（没有配置则自动新建）

@@ -455,3 +455,63 @@ struct CaptureImageView: View {
         }
     }
 }
+
+// MARK: - 抓包列表里的图片缩略图
+
+enum ThumbCache {
+    static let cache = NSCache<NSString, UIImage>()
+    static let failed = NSCache<NSString, NSNumber>()
+}
+
+struct CaptureThumb: View {
+    let item: CaptureItem
+    @State private var img: UIImage?
+    @State private var tried = false
+
+    var body: some View {
+        ZStack {
+            if let img {
+                Image(uiImage: img).resizable().aspectRatio(contentMode: .fill)
+            } else {
+                Image(systemName: item.type.icon).font(.system(size: 14)).foregroundColor(.accentColor)
+            }
+        }
+        .frame(width: 40, height: 40)
+        .background(Color(.secondarySystemBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .task { await load() }
+    }
+
+    private func load() async {
+        if img != nil || tried { return }
+        tried = true
+        let key = item.url as NSString
+        if let c = ThumbCache.cache.object(forKey: key) { img = c; return }
+        if ThumbCache.failed.object(forKey: key) != nil { return }
+        var data: Data?
+        if let b = item.resBody, let d = CaptureItem.bytes(b) { data = d }
+        if data == nil {
+            data = await BinaryFetch.load(item.url, referer: item.reqHeaders.first { $0.name.lowercased() == "referer" }?.value)
+        }
+        guard let data, let full = UIImage(data: data) else {
+            ThumbCache.failed.setObject(1, forKey: key); return
+        }
+        let thumb = full.downscaled(to: 120) ?? full
+        ThumbCache.cache.setObject(thumb, forKey: key)
+        await MainActor.run { img = thumb }
+    }
+}
+
+extension UIImage {
+    func downscaled(to maxPx: CGFloat) -> UIImage? {
+        let m = max(size.width, size.height)
+        guard m > maxPx else { return self }
+        let scale = maxPx / m
+        let newSize = CGSize(width: size.width * scale, height: size.height * scale)
+        let fmt = UIGraphicsImageRendererFormat.default()
+        fmt.scale = 1
+        return UIGraphicsImageRenderer(size: newSize, format: fmt).image { _ in
+            draw(in: CGRect(origin: .zero, size: newSize))
+        }
+    }
+}

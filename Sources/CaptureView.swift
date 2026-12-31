@@ -359,11 +359,15 @@ struct CaptureRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            Image(systemName: item.type.icon)
-                .font(.system(size: 15))
-                .foregroundColor(.accentColor)
-                .frame(width: 22)
-                .padding(.top, 2)
+            if item.type == .image || item.mime.hasPrefix("image/") {
+                CaptureThumb(item: item).padding(.top, 2)
+            } else {
+                Image(systemName: item.type.icon)
+                    .font(.system(size: 15))
+                    .foregroundColor(.accentColor)
+                    .frame(width: 22)
+                    .padding(.top, 2)
+            }
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {

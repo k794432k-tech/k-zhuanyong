@@ -385,14 +385,18 @@ struct ConfigEditView: View {
 
     var body: some View {
         Form {
-            Section("基本信息") {
+            Section {
                 TextField("名称", text: $config.name)
-                TextField("网址", text: $config.url)
+                TextField("网址 / 匹配规则", text: $config.url)
                     .keyboardType(.URL)
                     .textInputAutocapitalization(.never)
                     .disableAutocorrection(true)
                 Toggle("整站使用（同域名所有页面）", isOn: $config.matchWholeSite)
                 Button("打开这个网址") { onOpen(config.url) }
+            } header: {
+                Text("基本信息")
+            } footer: {
+                Text("网址支持三种写法：\n· 普通网址 https://google.com/1234/1/ —— 该网址开头的页面都匹配（或开启「整站使用」匹配整个域名）\n· 通配符 https://google.com/1234/1/* —— * 代表任意字符\n· 正则式 /^https://google\\.com/\\d+/ —— 两边加斜杠\n多条配置都匹配时，写得越具体（越长、带 * 或正则）优先级越高。")
             }
 
             SelectorListSection(
