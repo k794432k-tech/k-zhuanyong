@@ -137,14 +137,16 @@ final class ConfigStore: ObservableObject {
         let host = ConfigStore.normalizedHost(url.host)
 
         let full = url.absoluteString
+        let fullNoScheme = ConfigStore.stripScheme(full)
         var best: (index: Int, score: Int)?
         for (i, c) in configs.enumerated() {
             let raw = c.url.trimmed
             guard !raw.isEmpty else { continue }
             var score = -1
             if let rx = ConfigStore.patternRegex(raw) {
-                // 通配符 * 或 /正则/：直接拿完整网址去匹配，优先级最高
-                if rx.firstMatch(in: full, range: NSRange(full.startIndex..., in: full)) != nil {
+                // 通配符 * 或 /正则/：优先级最高；通配符忽略 http/https
+                let target = (raw.hasPrefix("/") && raw.hasSuffix("/")) ? full : fullNoScheme
+                if rx.firstMatch(in: target, range: NSRange(target.startIndex..., in: target)) != nil {
                     score = 2000 + raw.count
                 }
             } else {
@@ -169,17 +171,26 @@ final class ConfigStore: ObservableObject {
         configIndex(for: url).map { configs[$0] }
     }
 
-    /// 如果配置的 url 是通配符（含 *）或 /正则/ 形式，返回对应的正则；否则返回 nil（按普通网址前缀匹配）
+    /// 去掉协议和开头 www.，方便忽略 http/https 差异地匹配
+    static func stripScheme(_ s: String) -> String {
+        var t = s
+        for p in ["https://", "http://"] where t.lowercased().hasPrefix(p) { t.removeFirst(p.count) }
+        if t.lowercased().hasPrefix("www.") { t.removeFirst(4) }
+        return t
+    }
+
+    /// 如果配置的 url 是通配符（含 *）或 /正则/ 形式，返回对应的正则；否则返回 nil（按普通网址前缀匹配）。
+    /// 通配符忽略 http/https 和 www. 的差异。
     static func patternRegex(_ raw: String) -> NSRegularExpression? {
         let s = raw.trimmed
-        // /正则/
+        // /正则/ —— 原样交给用户（对完整网址匹配）
         if s.count > 2, s.hasPrefix("/"), s.hasSuffix("/") {
             return try? NSRegularExpression(pattern: String(s.dropFirst().dropLast()), options: [.caseInsensitive])
         }
-        // 含有通配符 *
+        // 含有通配符 * —— 去掉协议后构造，忽略 http/https
         if s.contains("*") {
             var out = "^"
-            for ch in s {
+            for ch in stripScheme(s) {
                 if ch == "*" { out += ".*" }
                 else if "\\^$.|?+()[]{}".contains(ch) { out += "\\" + String(ch) }
                 else { out.append(ch) }
@@ -187,6 +198,33 @@ final class ConfigStore: ObservableObject {
             return try? NSRegularExpression(pattern: out, options: [.caseInsensitive])
         }
         return nil
+    }
+
+    /// 某条配置是否匹配当前网址（用于合并所有命中的配置）
+    func matches(_ c: SiteConfig, url: URL, current: String, host: String, full: String, fullNoScheme: String) -> Bool {
+        let raw = c.url.trimmed
+        guard !raw.isEmpty else { return false }
+        if let rx = ConfigStore.patternRegex(raw) {
+            if raw.hasPrefix("/") && raw.hasSuffix("/") {
+                return rx.firstMatch(in: full, range: NSRange(full.startIndex..., in: full)) != nil
+            }
+            return rx.firstMatch(in: fullNoScheme, range: NSRange(fullNoScheme.startIndex..., in: fullNoScheme)) != nil
+        }
+        let cu = ConfigStore.normalizedURLString(c.url)
+        if cu.isEmpty { return false }
+        if current.hasPrefix(cu) { return true }
+        if c.matchWholeSite, let ch = URL(string: ConfigStore.fixURL(c.url))?.host,
+           ConfigStore.normalizedHost(ch) == host { return true }
+        return false
+    }
+
+    /// 当前网址命中的所有配置（通配符/正则在前）
+    func matchingConfigs(for url: URL) -> [SiteConfig] {
+        let current = ConfigStore.normalizedURLString(url.absoluteString)
+        let host = ConfigStore.normalizedHost(url.host)
+        let full = url.absoluteString
+        let fullNoScheme = ConfigStore.stripScheme(full)
+        return configs.filter { matches($0, url: url, current: current, host: host, full: full, fullNoScheme: fullNoScheme) }
     }
 
     /// 在当前网址的配置中添加选择器（没有配置则自动新建）

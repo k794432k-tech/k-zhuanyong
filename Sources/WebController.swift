@@ -512,12 +512,22 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
 
     private func selectors(for url: URL?) -> [String] {
         guard let url = url else { return [] }
-        return store.config(for: url)?.selectors ?? []
+        // 合并所有命中的配置（含通配符/正则）的「只显示」选择器
+        var out: [String] = []
+        for c in store.matchingConfigs(for: url) where !c.selectors.isEmpty {
+            for s in c.selectors where !out.contains(s) { out.append(s) }
+        }
+        return out
     }
 
     private func hiddenSelectors(for url: URL?) -> [String] {
         guard let url = url else { return [] }
-        return store.config(for: url)?.hiddenSelectors ?? []
+        // 合并所有命中的配置（含通配符/正则）的「隐藏」选择器
+        var out: [String] = []
+        for c in store.matchingConfigs(for: url) where !c.hiddenSelectors.isEmpty {
+            for s in c.hiddenSelectors where !out.contains(s) { out.append(s) }
+        }
+        return out
     }
 
     /// 页面开始加载前就写入配置，避免先闪出整页再隐藏
